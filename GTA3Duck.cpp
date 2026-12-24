@@ -1,7 +1,9 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
+#include <string.h>
+#include <strings.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 1.1, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 1.2, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -69,6 +71,8 @@ static void  (*ClearDuck)(void* ped) = nullptr;
 static void  (*DrawRect)(const Rect&, const Color&) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
 static int  finger = -1;
+// 0 = เกมไม่ได้เปิด ped.ifp ผ่านทางนี้, 1 = หาไฟล์ใหม่ไม่เจอ, 2 = ใช้ไฟล์ใหม่แล้ว
+static int  ifpState = 0;
 static bool wantDuck = false, isDuck = false;
 
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
@@ -107,9 +111,28 @@ DECL_HOOKv(SetMoveAnim, void* ped)
     if (!KeepDuckPose(ped)) SetMoveAnim(ped);
 }
 
+DECL_HOOK(int, FileOpen, int area, void** handle, const char* name, int access)
+{
+    if (name && strcasestr(name, "ped.ifp"))
+    {
+        const char* tries[] = { "anim\\pedvc.ifp", "ANIM\\PEDVC.IFP", "anim/pedvc.ifp", "pedvc.ifp" };
+        for (const char* t : tries)
+        {
+            int r = FileOpen(area, handle, t, access);
+            if (r == 0 && *handle) { ifpState = 2; return r; }
+        }
+        ifpState = 1;
+    }
+    return FileOpen(area, handle, name, access);
+}
+
 DECL_HOOKv(HudDraw)
 {
     HudDraw();
+    // สี่เหลี่ยมมุมซ้ายบน: แดง / เหลือง / เขียว
+    Color st = ifpState == 2 ? Color{ 0, 255, 0, 220 }
+             : ifpState == 1 ? Color{ 255, 255, 0, 220 } : Color{ 255, 0, 0, 220 };
+    DrawRect({ 10, 10, 30, 30 }, st);
     void* ped = FindPlayerPed();
     if (ped)
     {
@@ -142,6 +165,8 @@ ON_MOD_LOAD()
     if (!touch || !hud || !FindPlayerPed || !SetDuck || !ClearDuck || !DrawRect) return;
     HOOK(TouchEvent, touch);
     HOOK(HudDraw, hud);
+    uintptr_t open = aml->GetSym(game, "_Z11OS_FileOpen14OSFileDataAreaPPvPKc16OSFileAccessType");
+    if (open) HOOK(FileOpen, open);
     HOOK(SetRealMoveAnim, real);
     HOOK(SetMoveAnim, move);
 }
