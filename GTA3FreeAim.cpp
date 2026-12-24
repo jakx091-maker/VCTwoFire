@@ -1,21 +1,21 @@
 // ม็อดทดลอง free aim สำหรับ GTA III (libR1.so, 32 บิต)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.3, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.4, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
 static const float SENS_Y = -1.0f;
-// ตำแหน่งเป้าเป็นสัดส่วนของจอ (0.5 = กลางจอ ยิ่งใกล้กลาง กระสุนยิ่งตรง)
-static const float AIM_X = 0.50f;
-static const float AIM_Y = 0.47f;
+// จุดแดง = ตำแหน่งที่กระสุนตกบนจอ 1612x720 (วัดจากคลิป)
+static const float DOT_X = 890, DOT_Y = 222, DOT = 5;
 
+struct Rect  { float x1, y1, x2, y2; };
+struct Color { unsigned char r, g, b, a; };
 struct Mouse { bool buttons[7]; float x, y; };
 
 static bool*  useMouseAim = nullptr;
 static Mouse* mouse = nullptr;
-static float* chairX = nullptr;
-static float* chairY = nullptr;
+static void (*DrawRect)(const Rect&, const Color&) = nullptr;
 static int   aimFinger = -1, lastX = 0, lastY = 0;
 static float moveX = 0, moveY = 0;
 static bool  ready = false;
@@ -43,8 +43,9 @@ DECL_HOOKv(UpdatePads)
 DECL_HOOKv(HudDraw)
 {
     if (ready) *useMouseAim = true;
-    if (chairX && chairY) { *chairX = AIM_X; *chairY = AIM_Y; }
     HudDraw();
+    if (ready && DrawRect)
+        DrawRect({ DOT_X - DOT, DOT_Y - DOT, DOT_X + DOT, DOT_Y + DOT }, { 255, 30, 30, 255 });
 }
 
 ON_MOD_LOAD()
@@ -57,8 +58,8 @@ ON_MOD_LOAD()
     if (!hud) return;
     useMouseAim = (bool*)aml->GetSym(game, "_ZN7CCamera20m_bUseMouse3rdPersonE");
     mouse       = (Mouse*)aml->GetSym(game, "_ZN4CPad23NewMouseControllerStateE");
-    chairX      = (float*)aml->GetSym(game, "_ZN7CCamera22m_f3rdPersonCHairMultXE");
-    chairY      = (float*)aml->GetSym(game, "_ZN7CCamera22m_f3rdPersonCHairMultYE");
+    DrawRect    = (void (*)(const Rect&, const Color&))
+                  aml->GetSym(game, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
     ready = useMouseAim && mouse && touch && pads;
     if (ready)
     {
