@@ -8,7 +8,7 @@ jobs:
       - run: |
           git clone --depth 1 https://github.com/RusJJ/AndroidModLoader aml
           cp -r aml/mod ./mod
-          for m in VCTwoFire VCCrouch GTA3FreeAim; do
+          for m in VCTwoFire VCCrouch GTA3FreeAim GTA3Duck; do
             $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++ -shared -fPIC -mthumb -O2 -std=c++17 -static-libstdc++ -I. $m.cpp -llog -o lib$m.so
           done
       - uses: actions/upload-artifact@v4
