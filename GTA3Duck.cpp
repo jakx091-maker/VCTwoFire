@@ -1,7 +1,5 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
-#include <string.h>
-#include <strings.h>
 
 MYMOD(net.example.gta3duck, GTA3Duck, 1.3, You)
 
@@ -71,8 +69,6 @@ static void  (*ClearDuck)(void* ped) = nullptr;
 static void  (*DrawRect)(const Rect&, const Color&) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
 static int  finger = -1;
-// 0 = เกมไม่ได้เปิด ped.ifp ผ่านทางนี้, 1 = หาไฟล์ใหม่ไม่เจอ, 2 = ใช้ไฟล์ใหม่แล้ว
-static int  ifpState = 0;
 static bool wantDuck = false, isDuck = false;
 
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
@@ -111,39 +107,20 @@ DECL_HOOKv(SetMoveAnim, void* ped)
     if (!KeepDuckPose(ped)) SetMoveAnim(ped);
 }
 
-DECL_HOOK(int, FileOpen, int area, void** handle, const char* name, int access)
-{
-    if (name && strcasestr(name, "ped.ifp"))
-    {
-        const char* tries[] = { "anim\\pedvc.ifp", "anim/pedvc.ifp", "pedvc.ifp",
-                                "GTA3\\anim\\pedvc.ifp", "GTA3/anim/pedvc.ifp" };
-        // ลองพื้นที่ที่เกมขอมาก่อน แล้วค่อยลองพื้นที่อื่น
-        const int areas[] = { area, 0, 1, 2 };
-        for (int a : areas)
-            for (const char* t : tries)
-            {
-                *handle = nullptr;
-                int r = FileOpen(a, handle, t, access);
-                if (r == 0 && *handle) { ifpState = 2; return r; }
-            }
-        *handle = nullptr;
-        ifpState = 1;
-    }
-    return FileOpen(area, handle, name, access);
-}
-
 DECL_HOOKv(HudDraw)
 {
     HudDraw();
-    // สี่เหลี่ยมมุมซ้ายบน: แดง / เหลือง / เขียว
-    Color st = ifpState == 2 ? Color{ 0, 255, 0, 220 }
-             : ifpState == 1 ? Color{ 255, 255, 0, 220 } : Color{ 255, 0, 0, 220 };
-    DrawRect({ 10, 10, 30, 30 }, st);
     void* ped = FindPlayerPed();
-    if (ped)
+    // สั่งหมอบ/ลุกครั้งเดียวตอนกดปุ่ม ไม่สั่งซ้ำทุกเฟรม
+    if (ped && wantDuck != isDuck)
     {
-        if (wantDuck) { SetDuck(ped, 100); isDuck = true; }
-        else if (isDuck) { ClearDuck(ped); isDuck = false; }
+        if (wantDuck)
+        {
+            *(unsigned int*)((char*)ped + 0x4F0) = 0; // ล้างตัวจับเวลาหมอบเดิม
+            SetDuck(ped, 600000);
+        }
+        else ClearDuck(ped);
+        isDuck = wantDuck;
     }
     const float cell = (BTN.x2 - BTN.x1) / 26;
     for (const Run& n : DUCK_ICON)
@@ -171,8 +148,6 @@ ON_MOD_LOAD()
     if (!touch || !hud || !FindPlayerPed || !SetDuck || !ClearDuck || !DrawRect) return;
     HOOK(TouchEvent, touch);
     HOOK(HudDraw, hud);
-    uintptr_t open = aml->GetSym(game, "_Z11OS_FileOpen14OSFileDataAreaPPvPKc16OSFileAccessType");
-    if (open) HOOK(FileOpen, open);
     HOOK(SetRealMoveAnim, real);
     HOOK(SetMoveAnim, move);
 }
