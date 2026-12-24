@@ -1,19 +1,21 @@
 // ม็อดทดลอง free aim สำหรับ GTA III (libR1.so, 32 บิต)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.2, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.3, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
 static const float SENS_Y = -1.0f;
+// ตำแหน่งเป้าเป็นสัดส่วนของจอ (0.5 = กลางจอ ยิ่งใกล้กลาง กระสุนยิ่งตรง)
+static const float AIM_X = 0.50f;
+static const float AIM_Y = 0.47f;
 
-struct Rect  { float x1, y1, x2, y2; };
-struct Color { unsigned char r, g, b, a; };
 struct Mouse { bool buttons[7]; float x, y; };
 
 static bool*  useMouseAim = nullptr;
 static Mouse* mouse = nullptr;
-static void (*DrawRect)(const Rect&, const Color&) = nullptr;
+static float* chairX = nullptr;
+static float* chairY = nullptr;
 static int   aimFinger = -1, lastX = 0, lastY = 0;
 static float moveX = 0, moveY = 0;
 static bool  ready = false;
@@ -41,9 +43,8 @@ DECL_HOOKv(UpdatePads)
 DECL_HOOKv(HudDraw)
 {
     if (ready) *useMouseAim = true;
+    if (chairX && chairY) { *chairX = AIM_X; *chairY = AIM_Y; }
     HudDraw();
-    Color c = ready ? Color{ 0, 255, 0, 200 } : Color{ 255, 0, 0, 200 };
-    DrawRect({ 10, 10, 30, 30 }, c);
 }
 
 ON_MOD_LOAD()
@@ -51,13 +52,13 @@ ON_MOD_LOAD()
     void* game = aml->GetLibHandle("libR1.so");
     if (!game) return;
     uintptr_t hud   = aml->GetSym(game, "_ZN4CHud4DrawEv");
-    uintptr_t rect  = aml->GetSym(game, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
     uintptr_t touch = aml->GetSym(game, "_Z14AND_TouchEventiiii");
     uintptr_t pads  = aml->GetSym(game, "_ZN4CPad10UpdatePadsEv");
-    if (!hud || !rect) return;
-    DrawRect    = (void (*)(const Rect&, const Color&))rect;
+    if (!hud) return;
     useMouseAim = (bool*)aml->GetSym(game, "_ZN7CCamera20m_bUseMouse3rdPersonE");
     mouse       = (Mouse*)aml->GetSym(game, "_ZN4CPad23NewMouseControllerStateE");
+    chairX      = (float*)aml->GetSym(game, "_ZN7CCamera22m_f3rdPersonCHairMultXE");
+    chairY      = (float*)aml->GetSym(game, "_ZN7CCamera22m_f3rdPersonCHairMultYE");
     ready = useMouseAim && mouse && touch && pads;
     if (ready)
     {
