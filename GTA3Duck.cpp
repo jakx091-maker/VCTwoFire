@@ -3,7 +3,7 @@
 #include <string.h>
 #include <strings.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 1.2, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 1.3, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -115,12 +115,18 @@ DECL_HOOK(int, FileOpen, int area, void** handle, const char* name, int access)
 {
     if (name && strcasestr(name, "ped.ifp"))
     {
-        const char* tries[] = { "anim\\pedvc.ifp", "ANIM\\PEDVC.IFP", "anim/pedvc.ifp", "pedvc.ifp" };
-        for (const char* t : tries)
-        {
-            int r = FileOpen(area, handle, t, access);
-            if (r == 0 && *handle) { ifpState = 2; return r; }
-        }
+        const char* tries[] = { "anim\\pedvc.ifp", "anim/pedvc.ifp", "pedvc.ifp",
+                                "GTA3\\anim\\pedvc.ifp", "GTA3/anim/pedvc.ifp" };
+        // ลองพื้นที่ที่เกมขอมาก่อน แล้วค่อยลองพื้นที่อื่น
+        const int areas[] = { area, 0, 1, 2 };
+        for (int a : areas)
+            for (const char* t : tries)
+            {
+                *handle = nullptr;
+                int r = FileOpen(a, handle, t, access);
+                if (r == 0 && *handle) { ifpState = 2; return r; }
+            }
+        *handle = nullptr;
         ifpState = 1;
     }
     return FileOpen(area, handle, name, access);
