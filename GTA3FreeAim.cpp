@@ -1,20 +1,48 @@
 // ม็อดทดลอง free aim สำหรับ GTA III (libR1.so, 32 บิต)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.1, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.2, You)
+
+// ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
+static const float SENS_X = 1.0f;
+static const float SENS_Y = -1.0f;
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
+struct Mouse { bool buttons[7]; float x, y; };
 
-static bool* useMouseAim = nullptr;
+static bool*  useMouseAim = nullptr;
+static Mouse* mouse = nullptr;
 static void (*DrawRect)(const Rect&, const Color&) = nullptr;
+static int   aimFinger = -1, lastX = 0, lastY = 0;
+static float moveX = 0, moveY = 0;
+static bool  ready = false;
+
+DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
+{
+    // type: 1 = ปล่อย, 2 = กด, 3 = ลาก
+    if (type == 2 && aimFinger == -1 && x > 500) { aimFinger = id; lastX = x; lastY = y; }
+    else if (id == aimFinger)
+    {
+        if (type == 3) { moveX += x - lastX; moveY += y - lastY; lastX = x; lastY = y; }
+        if (type == 1) aimFinger = -1;
+    }
+    TouchEvent(type, id, x, y);
+}
+
+DECL_HOOKv(UpdatePads)
+{
+    UpdatePads();
+    mouse->x = moveX * SENS_X;
+    mouse->y = moveY * SENS_Y;
+    moveX = moveY = 0;
+}
 
 DECL_HOOKv(HudDraw)
 {
-    if (useMouseAim) *useMouseAim = true;
+    if (ready) *useMouseAim = true;
     HudDraw();
-    // สี่เหลี่ยมบอกสถานะ: เขียว = เจอตัวแปรเล็งอิสระ, แดง = ไม่เจอ
-    Color c = useMouseAim ? Color{ 0, 255, 0, 200 } : Color{ 255, 0, 0, 200 };
+    Color c = ready ? Color{ 0, 255, 0, 200 } : Color{ 255, 0, 0, 200 };
     DrawRect({ 10, 10, 30, 30 }, c);
 }
 
@@ -22,10 +50,19 @@ ON_MOD_LOAD()
 {
     void* game = aml->GetLibHandle("libR1.so");
     if (!game) return;
-    uintptr_t hud  = aml->GetSym(game, "_ZN4CHud4DrawEv");
-    uintptr_t rect = aml->GetSym(game, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
+    uintptr_t hud   = aml->GetSym(game, "_ZN4CHud4DrawEv");
+    uintptr_t rect  = aml->GetSym(game, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
+    uintptr_t touch = aml->GetSym(game, "_Z14AND_TouchEventiiii");
+    uintptr_t pads  = aml->GetSym(game, "_ZN4CPad10UpdatePadsEv");
     if (!hud || !rect) return;
-    DrawRect = (void (*)(const Rect&, const Color&))rect;
+    DrawRect    = (void (*)(const Rect&, const Color&))rect;
     useMouseAim = (bool*)aml->GetSym(game, "_ZN7CCamera20m_bUseMouse3rdPersonE");
+    mouse       = (Mouse*)aml->GetSym(game, "_ZN4CPad23NewMouseControllerStateE");
+    ready = useMouseAim && mouse && touch && pads;
+    if (ready)
+    {
+        HOOK(TouchEvent, touch);
+        HOOK(UpdatePads, pads);
+    }
     HOOK(HudDraw, hud);
 }
