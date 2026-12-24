@@ -1,21 +1,21 @@
 // ม็อดทดลอง free aim สำหรับ GTA III (libR1.so, 32 บิต)
 #include <mod/amlmod.h>
+#include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 0.4, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 1.0, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
 static const float SENS_Y = -1.0f;
-// จุดแดง = ตำแหน่งที่กระสุนตกบนจอ 1612x720 (วัดจากคลิป)
-static const float DOT_X = 890, DOT_Y = 222, DOT = 5;
+// ดึงวิถีกระสุนเข้าหาวงขาว: มากขึ้น = กระสุนห่างกลางจอขึ้น, น้อยลง = เข้าใกล้กลางจอ
+static const float AIM_SCALE = 0.56f;
 
-struct Rect  { float x1, y1, x2, y2; };
-struct Color { unsigned char r, g, b, a; };
+struct V3 { float x, y, z; };
 struct Mouse { bool buttons[7]; float x, y; };
 
 static bool*  useMouseAim = nullptr;
 static Mouse* mouse = nullptr;
-static void (*DrawRect)(const Rect&, const Color&) = nullptr;
+static V3 (*CamFront)(void* camera) = nullptr;
 static int   aimFinger = -1, lastX = 0, lastY = 0;
 static float moveX = 0, moveY = 0;
 static bool  ready = false;
@@ -40,12 +40,28 @@ DECL_HOOKv(UpdatePads)
     moveX = moveY = 0;
 }
 
+DECL_HOOK(int, AimVector, void* camera, float dist, V3 pos, V3& source, V3& target)
+{
+    int result = AimVector(camera, dist, pos, source, target);
+    V3 f = CamFront(camera);
+    V3 d = { target.x - source.x, target.y - source.y, target.z - source.z };
+    float along = d.x * f.x + d.y * f.y + d.z * f.z;
+    if (along <= 0) return result;
+    float len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+    // ระยะเยื้องจากกลางกล้องต่อระยะหน้า 1 หน่วย
+    V3 off = { d.x / along - f.x, d.y / along - f.y, d.z / along - f.z };
+    const float k = (1 - AIM_SCALE) * 4.0f; // 4 = ระยะกล้องถึงตัวละครโดยประมาณ
+    source = { source.x - off.x * k, source.y - off.y * k, source.z - off.z * k };
+    V3 n = { f.x + off.x * AIM_SCALE, f.y + off.y * AIM_SCALE, f.z + off.z * AIM_SCALE };
+    float m = len / sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+    target = { source.x + n.x * m, source.y + n.y * m, source.z + n.z * m };
+    return result;
+}
+
 DECL_HOOKv(HudDraw)
 {
     if (ready) *useMouseAim = true;
     HudDraw();
-    if (ready && DrawRect)
-        DrawRect({ DOT_X - DOT, DOT_Y - DOT, DOT_X + DOT, DOT_Y + DOT }, { 255, 30, 30, 255 });
 }
 
 ON_MOD_LOAD()
@@ -58,13 +74,14 @@ ON_MOD_LOAD()
     if (!hud) return;
     useMouseAim = (bool*)aml->GetSym(game, "_ZN7CCamera20m_bUseMouse3rdPersonE");
     mouse       = (Mouse*)aml->GetSym(game, "_ZN4CPad23NewMouseControllerStateE");
-    DrawRect    = (void (*)(const Rect&, const Color&))
-                  aml->GetSym(game, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
+    uintptr_t aim = aml->GetSym(game, "_ZN7CCamera28Find3rdPersonCamTargetVectorEf7CVectorRS0_S1_");
+    CamFront    = (V3 (*)(void*))aml->GetSym(game, "_ZN7CCamera18FindCamFrontVectorEv");
     ready = useMouseAim && mouse && touch && pads;
     if (ready)
     {
         HOOK(TouchEvent, touch);
         HOOK(UpdatePads, pads);
+        if (aim && CamFront) HOOK(AimVector, aim);
     }
     HOOK(HudDraw, hud);
 }
