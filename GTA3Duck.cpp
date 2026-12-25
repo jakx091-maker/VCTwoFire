@@ -1,14 +1,16 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
+#include <stdio.h>
+#include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.3, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.5, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
 struct Run   { unsigned char x, y, w, h, r, g, b, a; };
 
 // ตำแหน่งปุ่ม (พิกเซล)
-static const Rect BTN = { 1270, 520, 1380, 630 };
+static Rect BTN = { 1270, 520, 1380, 630 }; // ค่าเริ่มต้น ปรับในเกมได้
 // พื้นที่ปุ่มกระโดดของเกม (ไม่รับการแตะตอนหมอบ)
 static const Rect JUMP = { 1470, 330, 1590, 446 };
 
@@ -162,17 +164,96 @@ static bool KeepDuckPose(void* ped)
     return true;
 }
 
+// ===== ปรับปุ่มในเกม: กดค้าง = เข้าโหมดปรับ, ลาก = ย้าย, -/+ = ย่อขยาย, แตะปุ่ม = บันทึก =====
+static const long long HOLD_MS = 1200; // กดค้างนานเท่านี้
+static const float     DRAG    = 15;   // ขยับเกินนี้ถือว่าลาก
+static bool      editing = false, moved = false, held = false;
+static long long downAt = 0;
+static float     downX, downY, offX, offY;
+static char      savePath[512];
+
+static long long NowMs()
+{
+    timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static bool In(const Rect& r, float x, float y) { return x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2; }
+
+// ปุ่ม - (side 0) และ + (side 1) อยู่เหนือปุ่มนั่ง ถ้าชิดขอบบนจะย้ายลงข้างล่าง
+static Rect SizeBox(int side)
+{
+    float mid = (BTN.x1 + BTN.x2) / 2;
+    float y = BTN.y1 >= 90 ? BTN.y1 - 90 : BTN.y2 + 10;
+    float x = side ? mid + 5 : mid - 85;
+    return { x, y, x + 80, y + 80 };
+}
+
+static void Resize(float change)
+{
+    float size = BTN.x2 - BTN.x1 + change;
+    if (size < 60 || size > 260) return;
+    float cx = (BTN.x1 + BTN.x2) / 2, cy = (BTN.y1 + BTN.y2) / 2;
+    BTN = { cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2 };
+}
+
+static void SaveButton()
+{
+    FILE* f = fopen(savePath, "w");
+    if (!f) return;
+    fprintf(f, "X=%.0f\nY=%.0f\nSIZE=%.0f\n", BTN.x1, BTN.y1, BTN.x2 - BTN.x1);
+    fclose(f);
+}
+
+// อ่านค่าจากไฟล์ (แก้นอกเกมได้) ถ้ายังไม่มีไฟล์จะสร้างให้
+static void LoadButton()
+{
+    FILE* f = fopen(savePath, "r");
+    if (!f) { SaveButton(); return; }
+    float x = BTN.x1, y = BTN.y1, size = BTN.x2 - BTN.x1, v;
+    char line[64];
+    while (fgets(line, sizeof(line), f))
+    {
+        if (sscanf(line, " X = %f", &v) == 1) x = v;
+        else if (sscanf(line, " Y = %f", &v) == 1) y = v;
+        else if (sscanf(line, " SIZE = %f", &v) == 1 && v >= 60 && v <= 260) size = v;
+    }
+    fclose(f);
+    BTN = { x, y, x + size, y + size };
+}
+
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
     if (finger == id)
     {
-        if (type == 1) finger = -1;
+        float dx = x - downX, dy = y - downY;
+        if (dx * dx + dy * dy > DRAG * DRAG) moved = true;
+        if (editing && moved)
+        {
+            float size = BTN.x2 - BTN.x1;
+            BTN = { x - offX, y - offY, x - offX + size, y - offY + size };
+        }
+        if (type == 1)
+        {
+            finger = -1;
+            if (!held && editing && !moved) { editing = false; SaveButton(); } // แตะปุ่ม = บันทึก
+            else if (!held && !editing) wantDuck = !wantDuck;                  // แตะสั้น = นั่ง/ลุก
+            else if (editing) SaveButton();
+        }
         return;
     }
-    if (!inVehicle && type == 2 && x >= BTN.x1 && x <= BTN.x2 && y >= BTN.y1 && y <= BTN.y2)
+    if (!inVehicle && type == 2 && editing)
+    {
+        for (int side = 0; side < 2; ++side)
+            if (In(SizeBox(side), x, y)) { Resize(side ? 10.0f : -10.0f); SaveButton(); return; }
+    }
+    if (!inVehicle && type == 2 && In(BTN, x, y))
     {
         finger = id;
-        wantDuck = !wantDuck;
+        downAt = NowMs();
+        downX = x; downY = y;
+        offX = x - BTN.x1; offY = y - BTN.y1;
+        moved = held = false;
         return;
     }
     static int blocked = -1;
@@ -229,7 +310,22 @@ DECL_HOOKv(HudDraw)
     if (!wantDuck) sit = 0;
     else if (sit < 1) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
     if (ped) KeepDuckPose(ped);
-    if (inVehicle) return; // อยู่บนรถ: ซ่อนปุ่ม
+    if (inVehicle) { editing = false; return; } // อยู่บนรถ: ซ่อนปุ่ม
+    if (finger != -1 && !held && !moved && !editing && NowMs() - downAt >= HOLD_MS)
+    {
+        editing = held = true; // held = ปล่อยนิ้วรอบนี้ไม่ต้องทำอะไร
+    }
+    if (editing)
+    {
+        DrawRect(BTN, { 255, 220, 0, 90 }); // พื้นเหลือง = กำลังปรับ
+        for (int side = 0; side < 2; ++side)
+        {
+            Rect r = SizeBox(side);
+            DrawRect(r, { 0, 0, 0, 170 });
+            DrawRect({ r.x1 + 18, r.y1 + 35, r.x2 - 18, r.y2 - 35 }, { 232, 200, 128, 255 });
+            if (side) DrawRect({ r.x1 + 35, r.y1 + 18, r.x2 - 35, r.y2 - 18 }, { 232, 200, 128, 255 });
+        }
+    }
     const float cell = (BTN.x2 - BTN.x1) / 42;
     for (const Run& n : DUCK_ICON)
     {
@@ -261,6 +357,8 @@ ON_MOD_LOAD()
     uintptr_t move    = aml->GetSym(game, "_ZN10CPlayerPed11SetMoveAnimEv");
     if (!FindPlayerPed || !GetAnim || !BlendAnim || !DrawRect
         || !touch || !hud || !real || !move) return;
+    snprintf(savePath, sizeof(savePath), "%s/gta3duck_button.ini", aml->GetConfigPath());
+    LoadButton();
     HOOK(TouchEvent, touch);
     HOOK(HudDraw, hud);
     HOOK(SetRealMoveAnim, real);
