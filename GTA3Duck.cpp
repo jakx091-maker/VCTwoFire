@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.2, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.3, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -198,6 +198,19 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
     TouchEvent(type, id, x, y);
 }
 
+// ตอนหมอบ: ให้เกมอ่านจอยเดินเป็น 0 ตัวละครจะอยู่นิ่ง
+DECL_HOOK(short, WalkLeftRight, void* pad)
+{
+    short v = WalkLeftRight(pad);
+    return wantDuck ? 0 : v;
+}
+
+DECL_HOOK(short, WalkUpDown, void* pad)
+{
+    short v = WalkUpDown(pad);
+    return wantDuck ? 0 : v;
+}
+
 DECL_HOOKv(SetRealMoveAnim, void* ped)
 {
     if (!KeepDuckPose(ped)) SetRealMoveAnim(ped);
@@ -262,6 +275,13 @@ ON_MOD_LOAD()
     uintptr_t move    = aml->GetSym(game, "_ZN10CPlayerPed11SetMoveAnimEv");
     if (!FindPlayerPed || !GetAnim || !BlendAnim || !DrawRect
         || !touch || !hud || !real || !move) return;
+    uintptr_t walkX = aml->GetSym(game, "_ZN4CPad19GetPedWalkLeftRightEv");
+    uintptr_t walkY = aml->GetSym(game, "_ZN4CPad16GetPedWalkUpDownEv");
+    if (walkX && walkY)
+    {
+        HOOK(WalkLeftRight, walkX);
+        HOOK(WalkUpDown, walkY);
+    }
     HOOK(TouchEvent, touch);
     HOOK(HudDraw, hud);
     HOOK(SetRealMoveAnim, real);
