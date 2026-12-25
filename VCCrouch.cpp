@@ -1,16 +1,17 @@
 #include <mod/amlmod.h>
 #include <android/log.h>
 #include <math.h>
+#include <stdio.h>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "VCCrouch", __VA_ARGS__)
 
-MYMOD(net.example.vccrouch, VCCrouch, 2.0, You)
+MYMOD(net.example.vccrouch, VCCrouch, 2.2, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
 struct Run   { unsigned char x, y, w, h, r, g, b, a; };
 
-static const Rect DUCK_RECT = { 1226, 550, 1330, 654 };
+static Rect DUCK_RECT = { 1226, 550, 1330, 654 };
 static int  duckFinger = -1;
 static bool duckTap = false, duckNow = false;
 static void (*DrawRect)(const Rect&, const Color&) = nullptr;
@@ -19,6 +20,7 @@ static void (*DrawRect)(const Rect&, const Color&) = nullptr;
 static void* (*FindPlayerPed)() = nullptr;
 static void* (*FindPlayerVehicle)() = nullptr;
 static const unsigned char* cutsceneRunning = nullptr;
+static const unsigned char* theCamera = nullptr;
 static bool hidden = false;
 
 static const Run DUCK_ICON[] = {
@@ -140,7 +142,14 @@ DECL_HOOKv(HudDraw)
 {
     HudDraw();
     hidden = cutsceneRunning && *cutsceneRunning;
-    if (FindPlayerPed && FindPlayerVehicle && FindPlayerPed() && FindPlayerVehicle()) hidden = true;
+    // ค่าตำแหน่งอ่านจาก libGTAVC.so: TheCamera+0x6D = จอแถบดำ, ped+0x354 = เลือด
+    if (theCamera && theCamera[0x6D]) hidden = true;
+    void* ped = FindPlayerPed ? FindPlayerPed() : nullptr;
+    if (ped)
+    {
+        if (*(float*)((char*)ped + 0x354) <= 0.0f) hidden = true; // ตายแล้ว
+        if (FindPlayerVehicle && FindPlayerVehicle()) hidden = true;
+    }
     if (hidden) { duckTap = false; duckNow = false; return; }
     const float cell = (DUCK_RECT.x2 - DUCK_RECT.x1) / 42;
     for (const Run& n : DUCK_ICON)
@@ -154,8 +163,39 @@ DECL_HOOKv(HudDraw)
     duckTap = false;
 }
 
+// อ่านตำแหน่งปุ่มจากไฟล์ ถ้ายังไม่มีไฟล์จะสร้างค่าเริ่มต้นให้
+static void LoadConfig()
+{
+    const char* path = "/storage/emulated/0/Android/data/com.rockstargames.gtavc/files/VCCrouch.txt";
+    float x = 1226, y = 550, size = 104;
+    FILE* f = fopen(path, "r");
+    if (f)
+    {
+        char line[128];
+        while (fgets(line, sizeof(line), f))
+        {
+            float v;
+            if (sscanf(line, " x = %f", &v) == 1) x = v;
+            else if (sscanf(line, " y = %f", &v) == 1) y = v;
+            else if (sscanf(line, " size = %f", &v) == 1) size = v;
+        }
+        fclose(f);
+    }
+    else if ((f = fopen(path, "w")))
+    {
+        fprintf(f, "x=1226\ny=550\nsize=104\n");
+        fclose(f);
+    }
+    else LOG("cannot create config: %s", path);
+    if (size < 40 || size > 400) size = 104; // กันค่าผิดจนหาปุ่มไม่เจอ
+    if (x < 0 || x > 3000) x = 1226;
+    if (y < 0 || y > 2000) y = 550;
+    DUCK_RECT = { x, y, x + size, y + size };
+}
+
 ON_MOD_LOAD()
 {
+    LoadConfig();
     void* game = aml->GetLibHandle("libGTAVC.so");
     if (!game) { LOG("libGTAVC.so not found"); return; }
 
@@ -169,6 +209,7 @@ ON_MOD_LOAD()
     FindPlayerPed     = (void* (*)())aml->GetSym(game, "_Z13FindPlayerPedv");
     FindPlayerVehicle = (void* (*)())aml->GetSym(game, "_Z17FindPlayerVehiclev");
     cutsceneRunning   = (const unsigned char*)aml->GetSym(game, "_ZN12CCutsceneMgr10ms_runningE");
+    theCamera = (const unsigned char*)aml->GetSym(game, "TheCamera");
     HOOK(TouchEvent, touch);
     HOOK(DuckJustDown, duck);
     HOOK(HudDraw, hud);
