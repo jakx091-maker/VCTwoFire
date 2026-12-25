@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.7, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.0, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -78,15 +78,30 @@ static bool wantDuck = false, wasDuck = false;
 
 static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 
+static void SetWeight(void* anim, float amount)
+{
+    if (!anim) return;
+    *(float*)((char*)anim + 0x18) = amount;
+    *(float*)((char*)anim + 0x1C) = 0;
+}
+
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
-    // ใส่ท่านั่งเฉพาะตอนที่ยังไม่มี (BlendAnim ซ้ำๆ จะลบท่ายิง)
-    void* duck = GetAnim(Clump(ped), 163);
-    if (!duck) { BlendAnim(Clump(ped), 0, 163, 4.0f); return true; }
-    float* amount = (float*)((char*)duck + 0x18);
-    float* delta  = (float*)((char*)duck + 0x1C);
-    if (*delta <= 0) { *amount = 1.0f; *delta = 0; } // คงท่านั่งไว้ระหว่างยิง
+    // 163 = นั่งถือปืน (ทั้งตัว), 164 = เฉพาะเอวกับขา ใช้ตอนยิง
+    void* full = GetAnim(Clump(ped), 163);
+    void* legs = GetAnim(Clump(ped), 164);
+    int state = *(int*)((char*)ped + 0x22C);
+    bool attacking = state == 16; // 16 = กำลังยิง
+    if ((!full || !legs) && !attacking)
+    {
+        if (!legs) BlendAnim(Clump(ped), 0, 164, 4.0f);
+        if (!full) BlendAnim(Clump(ped), 0, 163, 4.0f);
+        full = GetAnim(Clump(ped), 163);
+        legs = GetAnim(Clump(ped), 164);
+    }
+    SetWeight(full, attacking ? 0.0f : 1.0f);
+    SetWeight(legs, attacking ? 1.0f : 0.0f);
     return true;
 }
 
@@ -144,6 +159,8 @@ DECL_HOOKv(HudDraw)
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
         void* duck = GetAnim(Clump(ped), 163);
         if (duck) *(float*)((char*)duck + 0x1C) = -8.0f;
+        void* low = GetAnim(Clump(ped), 164);
+        if (low) *(float*)((char*)low + 0x1C) = -8.0f;
         if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
