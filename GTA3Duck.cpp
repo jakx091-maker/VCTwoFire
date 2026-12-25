@@ -260,7 +260,7 @@ static bool IsDead(void* ped) { return ped && (PedState(ped) == dieState || PedS
 // สัดส่วนท่าเดินตอนย่อเดิน: มาก = ก้าวยาว/เร็ว แต่ตัวยกสูงขึ้น
 static const float WALK_MIX = 0.45f;
 // ความเร็วย่อเดิน: มาก = เร็วขึ้น (1.0 = เท่าเดิมของเวอร์ชันก่อน)
-static const float WALK_SPEED = 2.0f;
+static const float WALK_SPEED = 5.0f;
 static bool moving = false;
 
 static float* Field(void* anim, int off) { return (float*)((char*)anim + off); }
