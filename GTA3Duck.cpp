@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.0, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.1, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -78,10 +78,14 @@ static bool wantDuck = false, wasDuck = false;
 
 static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 
+// ความเร็วย่อตัว: น้อยลง = ช้าลง (0.06 ≈ ครึ่งวินาทีที่ 30 เฟรม/วินาที)
+static const float SIT_SPEED = 0.06f;
+static float sit = 0; // 0 = ยืน, 1 = นั่งสุด
+
 static void SetWeight(void* anim, float amount)
 {
     if (!anim) return;
-    *(float*)((char*)anim + 0x18) = amount;
+    *(float*)((char*)anim + 0x18) = amount * sit;
     *(float*)((char*)anim + 0x1C) = 0;
 }
 
@@ -158,12 +162,14 @@ DECL_HOOKv(HudDraw)
         *(unsigned int*)((char*)ped + 0x15C) &= ~0x10u;
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
         void* duck = GetAnim(Clump(ped), 163);
-        if (duck) *(float*)((char*)duck + 0x1C) = -8.0f;
+        if (duck) *(float*)((char*)duck + 0x1C) = -3.0f;
         void* low = GetAnim(Clump(ped), 164);
-        if (low) *(float*)((char*)low + 0x1C) = -8.0f;
-        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
+        if (low) *(float*)((char*)low + 0x1C) = -3.0f;
+        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 3.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
+    if (!wantDuck) sit = 0;
+    else if (sit < 1) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
     if (ped) KeepDuckPose(ped);
     if (inVehicle) return; // อยู่บนรถ: ซ่อนปุ่ม
     const float cell = (BTN.x2 - BTN.x1) / 26;
