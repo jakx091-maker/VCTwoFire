@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.6, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.7, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -252,6 +252,11 @@ static void SetWeight(void* anim, float amount)
     *(float*)((char*)anim + 0x1C) = 0;
 }
 
+// ===== ตาย: เลิกนั่ง และกดนั่งไม่ได้จนกว่าจะฟื้น =====
+static int dieState = -1, deadState = -1; // จำค่าสถานะตอนตายจากเกมเอง
+static int PedState(void* ped) { return *(int*)((char*)ped + 0x22C); }
+static bool IsDead(void* ped) { return ped && (PedState(ped) == dieState || PedState(ped) == deadState); }
+
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
@@ -394,13 +399,35 @@ DECL_HOOKv(SetMoveAnim, void* ped)
     if (!KeepDuckPose(ped)) SetMoveAnim(ped);
 }
 
+DECL_HOOKv(SetDie, void* ped, int anim, float delta, float speed)
+{
+    int before = PedState(ped);
+    SetDie(ped, anim, delta, speed);
+    if (ped == FindPlayerPed() && PedState(ped) != before)
+    {
+        dieState = PedState(ped);
+        wantDuck = false;
+    }
+}
+
+DECL_HOOKv(SetDead, void* ped)
+{
+    int before = PedState(ped);
+    SetDead(ped);
+    if (ped == FindPlayerPed() && PedState(ped) != before)
+    {
+        deadState = PedState(ped);
+        wantDuck = false;
+    }
+}
+
 DECL_HOOKv(HudDraw)
 {
     HudDraw();
     void* ped = FindPlayerPed();
     // TheCamera + 0x70 = จอกว้างแบบภาพยนตร์ (ฉากบทสนทนาในเกม)
     bool cutscene = *cutsceneRunning || theCamera[0x70];
-    inVehicle = cutscene || (ped && FindPlayerVehicle() != nullptr);
+    inVehicle = cutscene || IsDead(ped) || (ped && FindPlayerVehicle() != nullptr);
     if (inVehicle) wantDuck = false; // ขึ้นรถแล้วเลิกหมอบ
     if (wantDuck && !wasDuck && ped)
     {
@@ -475,6 +502,10 @@ ON_MOD_LOAD()
         || !touch || !hud || !real || !move) return;
     snprintf(savePath, sizeof(savePath), "%s/gta3crouch_button.ini", aml->GetConfigPath());
     LoadButton();
+    uintptr_t die     = aml->GetSym(game, "_ZN4CPed6SetDieE11AnimationIdff");
+    uintptr_t dead    = aml->GetSym(game, "_ZN4CPed7SetDeadEv");
+    if (die)  { HOOK(SetDie, die); }
+    if (dead) { HOOK(SetDead, dead); }
     HOOK(TouchEvent, touch);
     HOOK(HudDraw, hud);
     HOOK(SetRealMoveAnim, real);
