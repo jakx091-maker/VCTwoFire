@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.0, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 2.1, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -103,11 +103,6 @@ DECL_HOOKv(SetRealMoveAnim, void* ped)
     if (!KeepDuckPose(ped)) SetRealMoveAnim(ped);
 }
 
-DECL_HOOKv(SetMoveAnim, void* ped)
-{
-    if (!KeepDuckPose(ped)) SetMoveAnim(ped);
-}
-
 // ตอนยิง เกมอาจไม่เรียกท่าเดิน จึงรักษาท่าหมอบตรงนี้ด้วย
 DECL_HOOKv(PlayerControl, void* ped)
 {
@@ -157,15 +152,13 @@ ON_MOD_LOAD()
     uintptr_t touch   = aml->GetSym(game, "_Z14AND_TouchEventiiii");
     uintptr_t hud     = aml->GetSym(game, "_ZN4CHud4DrawEv");
     uintptr_t real    = aml->GetSym(game, "_ZN10CPlayerPed15SetRealMoveAnimEv");
-    uintptr_t move    = aml->GetSym(game, "_ZN10CPlayerPed11SetMoveAnimEv");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
     uintptr_t jump    = aml->GetSym(game, "_ZN4CPad12JumpJustDownEv");
     if (!FindPlayerPed || !FindPlayerVehicle || !GetAnim || !BlendAnim || !DrawRect
-        || !touch || !hud || !real || !move || !control || !jump) return;
+        || !touch || !hud || !real || !control || !jump) return;
     HOOK(TouchEvent, touch);
     HOOK(HudDraw, hud);
     HOOK(SetRealMoveAnim, real);
-    HOOK(SetMoveAnim, move);
     HOOK(PlayerControl, control);
     HOOK(JumpJustDown, jump);
 }
