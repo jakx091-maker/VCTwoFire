@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.8, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.9, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -263,14 +263,10 @@ static bool moving = false;
 
 static float* Field(void* anim, int off) { return (float*)((char*)anim + off); }
 
-// อ่านว่าเกมเพิ่งสั่งเดินหรือหยุด (ดูจาก blendDelta)
+// อ่านความเร็วที่สั่งจากจอย (m_fMoveSpeed ของ libR1.so อยู่ที่ +0x550)
 static void ReadMoveIntent(void* ped)
 {
-    for (int id = 0; id <= 3; id++) // 0 เดิน, 1 วิ่ง, 2 สปรินต์, 3 ยืน
-    {
-        void* a = GetAnim(Clump(ped), id);
-        if (a && *Field(a, 0x1C) > 0) moving = (id != 3);
-    }
+    moving = *(float*)((char*)ped + 0x550) > 0.1f;
 }
 
 static void MixWalk(void* ped)
