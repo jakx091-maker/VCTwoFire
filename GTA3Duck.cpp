@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.0, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.1, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -95,7 +95,6 @@ static const Run DUCK_ICON[] = {
 static const Rect ATTACK = { 40, 20, 225, 205 };
 static int       attackFinger = -1;
 static long long aimUntil = 0; // ปล่อยปุ่มแล้วยังคงท่ายิงต่ออีกครู่หนึ่ง
-static void (*SetAnimTime)(void* assoc, float t) = nullptr;
 
 static long long NowMs()
 {
@@ -119,43 +118,36 @@ static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
-    // 163 = DUCK_down (ไม่มีแขน ให้ท่าอาวุธคุม), 164 = DUCK_low (นั่ง + ท่าแขน)
-    // จำ flags ของท่า 163 ไว้ แล้วให้ท่า 164 ใช้แบบเดียวกัน (0x2C = เลขท่า, 0x30 = flags)
-    static int duckFlags = -1;
-    if (duckFlags < 0)
+    // 163 = DUCK_down (ขา + การกดตัวลง) เล่นตลอดตอนหมอบ
+    // 164 = DUCK_low เหลือแค่แขน/ลำตัว ซ้อนทับเฉพาะตอนไม่ยิง
+    void* legs = GetAnim(Clump(ped), 163);
+    if (!legs) { BlendAnim(Clump(ped), 0, 163, 8.0f); legs = GetAnim(Clump(ped), 163); }
+
+    bool  aiming = attackFinger != -1 || NowMs() < aimUntil;
+    void* arms   = GetAnim(Clump(ped), 164);
+    if (aiming)
     {
-        void* ref = GetAnim(Clump(ped), 163);
-        if (!ref) { BlendAnim(Clump(ped), 0, 163, 8.0f); ref = GetAnim(Clump(ped), 163); }
-        if (ref && *(int*)((char*)ref + 0x2C) == 163) duckFlags = *(int*)((char*)ref + 0x30);
+        if (arms && *(float*)((char*)arms + 0x1C) >= 0) *(float*)((char*)arms + 0x1C) = -8.0f;
+    }
+    else
+    {
+        if (!arms) { BlendAnim(Clump(ped), 0, 164, 8.0f); arms = GetAnim(Clump(ped), 164); }
+        if (arms && *(int*)((char*)arms + 0x2C) == 164)
+        {
+            // 0x30 = flags: running(1) + ลบเมื่อจางหมด(4) + partial(0x10)
+            *(int*)((char*)arms + 0x30)   = 0x15;
+            *(float*)((char*)arms + 0x18) = 1.0f;
+            *(float*)((char*)arms + 0x1C) = 0.0f;
+        }
     }
 
-    bool aiming = attackFinger != -1 || NowMs() < aimUntil;
-    int  want   = aiming ? 163 : 164;
-    void* other = GetAnim(Clump(ped), aiming ? 164 : 163);
-    void* duck  = GetAnim(Clump(ped), want);
-    bool switching = other && *(float*)((char*)other + 0x18) > 0.5f;
-    bool added = false;
-    // ใส่ท่าเฉพาะตอนที่ยังไม่มี (BlendAnim ซ้ำๆ จะลบท่ายิง)
-    if (!duck)
+    // ท่าขาต้องเต็มน้ำหนักเสมอ
+    legs = GetAnim(Clump(ped), 163);
+    if (legs)
     {
-        BlendAnim(Clump(ped), 0, want, 8.0f);
-        duck = GetAnim(Clump(ped), want);
-        added = true;
-    }
-    if (!duck) return true;
-    if (want == 164 && duckFlags >= 0 && *(int*)((char*)duck + 0x2C) == 164)
-        *(int*)((char*)duck + 0x30) = duckFlags;
-    // ตอนสลับท่าให้ข้ามไปเฟรมสุดท้าย ขาจะได้ไม่ลุกแล้วนั่งใหม่
-    if (added && switching) SetAnimTime(duck, 0.5f);
-
-    float* amount = (float*)((char*)duck + 0x18);
-    float* delta  = (float*)((char*)duck + 0x1C);
-    // สลับทันที ไม่ให้สองท่านั่งซ้อนกัน (ระยะกดตัวลงจะบวกกันจนขาจมดิน)
-    if (switching || *delta <= 0) { *amount = 1.0f; *delta = 0; }
-    if (other)
-    {
-        *(float*)((char*)other + 0x18) = 0.0f;
-        *(float*)((char*)other + 0x1C) = -8.0f;
+        float* amount = (float*)((char*)legs + 0x18);
+        float* delta  = (float*)((char*)legs + 0x1C);
+        if (*delta <= 0) { *amount = 1.0f; *delta = 0; }
     }
     return true;
 }
@@ -251,8 +243,6 @@ ON_MOD_LOAD()
     SetDuck   = (void (*)(void*, unsigned int))aml->GetSym(game, "_ZN4CPed7SetDuckEj");
     ClearDuck = (void (*)(void*))aml->GetSym(game, "_ZN4CPed9ClearDuckEv");
     if (!SetDuck || !ClearDuck) return;
-    SetAnimTime = (void (*)(void*, float))aml->GetSym(game, "_ZN21CAnimBlendAssociation14SetCurrentTimeEf");
-    if (!SetAnimTime) return;
     FindPlayerVehicle = (void* (*)())aml->GetSym(game, "_Z17FindPlayerVehiclev");
     if (!FindPlayerVehicle) return;
     uintptr_t touch   = aml->GetSym(game, "_Z14AND_TouchEventiiii");
