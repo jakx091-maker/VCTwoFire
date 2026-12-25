@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.1, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.2, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -92,6 +92,7 @@ static const Run DUCK_ICON[] = {
 };
 
 // ปุ่มโจมตี/ยิง (มุมซ้ายบน)
+static const float DUCK_SPEED = 3.0f; // ยิ่งน้อยยิ่งนั่ง/ลุกช้า
 static const Rect ATTACK = { 40, 20, 225, 205 };
 static int       attackFinger = -1;
 static long long aimUntil = 0; // ปล่อยปุ่มแล้วยังคงท่ายิงต่ออีกครู่หนึ่ง
@@ -120,8 +121,10 @@ static bool KeepDuckPose(void* ped)
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
     // 163 = DUCK_down (ขา + การกดตัวลง) เล่นตลอดตอนหมอบ
     // 164 = DUCK_low เหลือแค่แขน/ลำตัว ซ้อนทับเฉพาะตอนไม่ยิง
+    // 0x18 = น้ำหนัก, 0x1C = ความเร็วผสมท่า, 0x2C = เลขท่า, 0x30 = flags
     void* legs = GetAnim(Clump(ped), 163);
-    if (!legs) { BlendAnim(Clump(ped), 0, 163, 8.0f); legs = GetAnim(Clump(ped), 163); }
+    if (!legs) { BlendAnim(Clump(ped), 0, 163, DUCK_SPEED); legs = GetAnim(Clump(ped), 163); }
+    if (!legs) return true;
 
     bool  aiming = attackFinger != -1 || NowMs() < aimUntil;
     void* arms   = GetAnim(Clump(ped), 164);
@@ -131,23 +134,31 @@ static bool KeepDuckPose(void* ped)
     }
     else
     {
-        if (!arms) { BlendAnim(Clump(ped), 0, 164, 8.0f); arms = GetAnim(Clump(ped), 164); }
+        if (!arms) { BlendAnim(Clump(ped), 0, 164, DUCK_SPEED); arms = GetAnim(Clump(ped), 164); }
         if (arms && *(int*)((char*)arms + 0x2C) == 164)
         {
-            // 0x30 = flags: running(1) + ลบเมื่อจางหมด(4) + partial(0x10)
-            *(int*)((char*)arms + 0x30)   = 0x15;
-            *(float*)((char*)arms + 0x18) = 1.0f;
-            *(float*)((char*)arms + 0x1C) = 0.0f;
+            *(int*)((char*)arms + 0x30) = 0x15; // running + ลบเมื่อจางหมด + partial
+            float* am = (float*)((char*)arms + 0x18);
+            float* dl = (float*)((char*)arms + 0x1C);
+            if (*am >= 1.0f) { *am = 1.0f; *dl = 0; } else *dl = DUCK_SPEED;
         }
     }
 
-    // ท่าขาต้องเต็มน้ำหนักเสมอ
-    legs = GetAnim(Clump(ped), 163);
-    if (legs)
+    float* amount = (float*)((char*)legs + 0x18);
+    float* delta  = (float*)((char*)legs + 0x1C);
+    if (*amount >= 1.0f) { *amount = 1.0f; *delta = 0; }
+    else if (*delta <= 0) *delta = DUCK_SPEED;
+
+    // ท่ายืน/เดินที่เกมแทรกเข้ามา ให้มีน้ำหนักรวมกับท่านั่งไม่เกิน 1 (ไม่งั้นขาเหยียดแล้วจมดิน)
+    float rest = 1.0f - *amount;
+    if (rest < 0) rest = 0;
+    for (unsigned int id = 0; id < 173; ++id)
     {
-        float* amount = (float*)((char*)legs + 0x18);
-        float* delta  = (float*)((char*)legs + 0x1C);
-        if (*delta <= 0) { *amount = 1.0f; *delta = 0; }
+        if (id == 163 || id == 164) continue;
+        char* a = (char*)GetAnim(Clump(ped), id);
+        if (!a || *(int*)(a + 0x2C) != (int)id || (*(int*)(a + 0x30) & 0x10)) continue; // ข้ามท่าอาวุธ (partial)
+        if (*(float*)(a + 0x18) > rest) *(float*)(a + 0x18) = rest;
+        if (*(float*)(a + 0x1C) > 0)    *(float*)(a + 0x1C) = 0;
     }
     return true;
 }
@@ -215,9 +226,9 @@ DECL_HOOKv(HudDraw)
         for (int id = 163; id <= 164; ++id)
         {
             void* duck = GetAnim(Clump(ped), id);
-            if (duck) *(float*)((char*)duck + 0x1C) = -8.0f;
+            if (duck) *(float*)((char*)duck + 0x1C) = -DUCK_SPEED;
         }
-        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
+        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, DUCK_SPEED); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
     if (ped) KeepDuckPose(ped);
