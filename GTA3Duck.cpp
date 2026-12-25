@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.6, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 2.7, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -81,7 +81,12 @@ static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
-    BlendAnim(Clump(ped), 0, 163, 4.0f);
+    // ใส่ท่านั่งเฉพาะตอนที่ยังไม่มี (BlendAnim ซ้ำๆ จะลบท่ายิง)
+    void* duck = GetAnim(Clump(ped), 163);
+    if (!duck) { BlendAnim(Clump(ped), 0, 163, 4.0f); return true; }
+    float* amount = (float*)((char*)duck + 0x18);
+    float* delta  = (float*)((char*)duck + 0x1C);
+    if (*delta <= 0) { *amount = 1.0f; *delta = 0; } // คงท่านั่งไว้ระหว่างยิง
     return true;
 }
 
@@ -142,6 +147,7 @@ DECL_HOOKv(HudDraw)
         if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
+    if (ped) KeepDuckPose(ped);
     if (inVehicle) return; // อยู่บนรถ: ซ่อนปุ่ม
     const float cell = (BTN.x2 - BTN.x1) / 26;
     for (const Run& n : DUCK_ICON)
