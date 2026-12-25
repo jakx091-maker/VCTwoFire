@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.4, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.5, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -103,6 +103,7 @@ static long long NowMs()
     return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
 
+static void  (*RemoveAllAnims)(void* clump) = nullptr;
 static void* (*FindPlayerPed)() = nullptr;
 static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
@@ -241,6 +242,14 @@ DECL_HOOKv(HudDraw)
     {
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
         // ไม่เรียก SetDuck เพราะเกมจะล็อกการยิง ใช้แค่ท่านั่ง
+        // ล้างท่าวิ่ง/หยุดวิ่งที่ค้างอยู่ แล้วเริ่มจากท่ายืน เหมือนกดนั่งตอนยืนนิ่ง
+        if (RemoveAllAnims && Clump(ped))
+        {
+            RemoveAllAnims(Clump(ped));
+            BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
+            char* idle = (char*)GetAnim(Clump(ped), 3);
+            if (idle) { *(float*)(idle + 0x18) = 1.0f; *(float*)(idle + 0x1C) = 0; }
+        }
     }
     if (wasDuck && !wantDuck && ped && Clump(ped))
     {
@@ -277,6 +286,7 @@ ON_MOD_LOAD()
     SetDuck   = (void (*)(void*, unsigned int))aml->GetSym(game, "_ZN4CPed7SetDuckEj");
     ClearDuck = (void (*)(void*))aml->GetSym(game, "_ZN4CPed9ClearDuckEv");
     if (!SetDuck || !ClearDuck) return;
+    RemoveAllAnims = (void (*)(void*))aml->GetSym(game, "_Z37RpAnimBlendClumpRemoveAllAssociationsP7RpClump");
     FindPlayerVehicle = (void* (*)())aml->GetSym(game, "_Z17FindPlayerVehiclev");
     if (!FindPlayerVehicle) return;
     uintptr_t touch   = aml->GetSym(game, "_Z14AND_TouchEventiiii");
