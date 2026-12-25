@@ -1,7 +1,8 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
+#include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.7, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 2.8, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -65,6 +66,18 @@ static const Run DUCK_ICON[] = {
 {15,25,1,1,0,0,0,192},{17,25,1,1,0,0,0,64},
 };
 
+// ปุ่มโจมตี/ยิง (มุมซ้ายบน)
+static const Rect ATTACK = { 40, 20, 225, 205 };
+static int       attackFinger = -1;
+static long long aimUntil = 0; // ปล่อยปุ่มแล้วยังคงท่ายิงต่ออีกครู่หนึ่ง
+static void (*SetAnimTime)(void* assoc, float t) = nullptr;
+
+static long long NowMs()
+{
+    timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
 static void* (*FindPlayerPed)() = nullptr;
 static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
@@ -81,17 +94,38 @@ static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
-    // ใส่ท่านั่งเฉพาะตอนที่ยังไม่มี (BlendAnim ซ้ำๆ จะลบท่ายิง)
-    void* duck = GetAnim(Clump(ped), 163);
-    if (!duck) { BlendAnim(Clump(ped), 0, 163, 4.0f); return true; }
+    // 163 = DUCK_down (ไม่มีแขน ให้ท่าอาวุธคุม), 164 = DUCK_low (นั่ง + ท่าแขน)
+    bool aiming = attackFinger != -1 || NowMs() < aimUntil;
+    int  want   = aiming ? 163 : 164;
+    void* other = GetAnim(Clump(ped), aiming ? 164 : 163);
+    if (other && *(float*)((char*)other + 0x1C) >= 0) *(float*)((char*)other + 0x1C) = -8.0f;
+
+    void* duck = GetAnim(Clump(ped), want);
+    // ใส่ท่าเฉพาะตอนที่ยังไม่มี (BlendAnim ซ้ำๆ จะลบท่ายิง)
+    if (!duck)
+    {
+        BlendAnim(Clump(ped), 0, want, 8.0f);
+        duck = GetAnim(Clump(ped), want);
+        // ตอนสลับท่าให้ข้ามไปเฟรมสุดท้าย ขาจะได้ไม่ลุกแล้วนั่งใหม่
+        if (duck && other) SetAnimTime(duck, 0.5f);
+        return true;
+    }
     float* amount = (float*)((char*)duck + 0x18);
     float* delta  = (float*)((char*)duck + 0x1C);
-    if (*delta <= 0) { *amount = 1.0f; *delta = 0; } // คงท่านั่งไว้ระหว่างยิง
+    if (*delta <= 0) { *amount = 1.0f; *delta = 0; }
     return true;
 }
 
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
+    // จับการกดปุ่มยิง (ยังส่งต่อให้เกมตามปกติ)
+    if (type == 2 && x >= ATTACK.x1 && x <= ATTACK.x2 && y >= ATTACK.y1 && y <= ATTACK.y2)
+        attackFinger = id;
+    else if (type == 1 && id == attackFinger)
+    {
+        attackFinger = -1;
+        aimUntil = NowMs() + 700;
+    }
     if (finger == id)
     {
         if (type == 1) finger = -1;
@@ -142,8 +176,11 @@ DECL_HOOKv(HudDraw)
     {
         *(unsigned int*)((char*)ped + 0x15C) &= ~0x10u;
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
-        void* duck = GetAnim(Clump(ped), 163);
-        if (duck) *(float*)((char*)duck + 0x1C) = -8.0f;
+        for (int id = 163; id <= 164; ++id)
+        {
+            void* duck = GetAnim(Clump(ped), id);
+            if (duck) *(float*)((char*)duck + 0x1C) = -8.0f;
+        }
         if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
@@ -169,6 +206,8 @@ ON_MOD_LOAD()
     SetDuck   = (void (*)(void*, unsigned int))aml->GetSym(game, "_ZN4CPed7SetDuckEj");
     ClearDuck = (void (*)(void*))aml->GetSym(game, "_ZN4CPed9ClearDuckEv");
     if (!SetDuck || !ClearDuck) return;
+    SetAnimTime = (void (*)(void*, float))aml->GetSym(game, "_ZN21CAnimBlendAssociation14SetCurrentTimeEf");
+    if (!SetAnimTime) return;
     FindPlayerVehicle = (void* (*)())aml->GetSym(game, "_Z17FindPlayerVehiclev");
     if (!FindPlayerVehicle) return;
     uintptr_t touch   = aml->GetSym(game, "_Z14AND_TouchEventiiii");
