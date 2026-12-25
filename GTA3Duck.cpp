@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.3, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 2.4, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -69,6 +69,8 @@ static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullp
 static void  (*DrawRect)(const Rect&, const Color&) = nullptr;
 static void  (*SetDuck)(void* ped, unsigned int ms) = nullptr;
 static void  (*ClearDuck)(void* ped) = nullptr;
+static void* (*FindPlayerVehicle)() = nullptr;
+static bool inVehicle = false;
 static int  finger = -1;
 static bool wantDuck = false, wasDuck = false;
 
@@ -88,7 +90,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
         if (type == 1) finger = -1;
         return;
     }
-    if (type == 2 && x >= BTN.x1 && x <= BTN.x2 && y >= BTN.y1 && y <= BTN.y2)
+    if (!inVehicle && type == 2 && x >= BTN.x1 && x <= BTN.x2 && y >= BTN.y1 && y <= BTN.y2)
     {
         finger = id;
         wantDuck = !wantDuck;
@@ -111,6 +113,8 @@ DECL_HOOKv(HudDraw)
 {
     HudDraw();
     void* ped = FindPlayerPed();
+    inVehicle = ped && FindPlayerVehicle() != nullptr;
+    if (inVehicle) wantDuck = false; // ขึ้นรถแล้วเลิกหมอบ
     if (wantDuck && !wasDuck && ped)
     {
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
@@ -123,9 +127,10 @@ DECL_HOOKv(HudDraw)
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
         void* duck = GetAnim(Clump(ped), 163);
         if (duck) *(float*)((char*)duck + 0x1C) = -8.0f;
-        BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
+        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 8.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
+    if (inVehicle) return; // อยู่บนรถ: ซ่อนปุ่ม
     const float cell = (BTN.x2 - BTN.x1) / 26;
     for (const Run& n : DUCK_ICON)
     {
@@ -146,6 +151,8 @@ ON_MOD_LOAD()
     SetDuck   = (void (*)(void*, unsigned int))aml->GetSym(game, "_ZN4CPed7SetDuckEj");
     ClearDuck = (void (*)(void*))aml->GetSym(game, "_ZN4CPed9ClearDuckEv");
     if (!SetDuck || !ClearDuck) return;
+    FindPlayerVehicle = (void* (*)())aml->GetSym(game, "_Z17FindPlayerVehiclev");
+    if (!FindPlayerVehicle) return;
     uintptr_t touch   = aml->GetSym(game, "_Z14AND_TouchEventiiii");
     uintptr_t hud     = aml->GetSym(game, "_ZN4CHud4DrawEv");
     uintptr_t real    = aml->GetSym(game, "_ZN10CPlayerPed15SetRealMoveAnimEv");
