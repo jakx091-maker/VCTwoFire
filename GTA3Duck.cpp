@@ -1,8 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
-#include <stdio.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.3, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.0, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -93,28 +92,26 @@ static void SetWeight(void* anim, float amount)
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
-    // 163 = นั่งถืออาวุธ, 165 = แบบเดียวกันแต่ยกสูงขึ้น (อาวุธใหญ่), 164 = เอวกับขา ใช้ตอนยิง
-    int slot = *(signed char*)((char*)ped + 0x4A0);
-    int weapon = *(int*)((char*)ped + 0x364 + slot * 24);
-    // 1 = ไม้เบสบอล, 5 = AK, 6 = M16, 7 = สไนเปอร์, 8 = จรวด
-    bool heavy = weapon == 1 || (weapon >= 5 && weapon <= 8);
+    // 163 = นั่งถืออาวุธ, 164 = เอวกับขา ใช้ตอนยิง
     bool attacking = *(int*)((char*)ped + 0x22C) == 16; // 16 = กำลังยิง
-
-    static const int ids[3] = { 163, 164, 165 };
-    void* anim[3];
-    for (int i = 0; i < 3; ++i)
+    void* full = GetAnim(Clump(ped), 163);
+    void* legs = GetAnim(Clump(ped), 164);
+    if ((!full || !legs) && !attacking)
     {
-        anim[i] = GetAnim(Clump(ped), ids[i]);
-        if (!anim[i] && !attacking)
-        {
-            BlendAnim(Clump(ped), 0, ids[i], 4.0f);
-            anim[i] = GetAnim(Clump(ped), ids[i]);
-        }
+        if (!legs) BlendAnim(Clump(ped), 0, 164, 4.0f);
+        if (!full) BlendAnim(Clump(ped), 0, 163, 4.0f);
+        full = GetAnim(Clump(ped), 163);
+        legs = GetAnim(Clump(ped), 164);
     }
-    // BlendAnim ตัวใหม่อาจทำให้ตัวก่อนหน้าจางลง จึงกำหนดน้ำหนักทุกตัวหลังสร้างครบ
-    SetWeight(anim[0], (!attacking && !heavy) ? 1.0f : 0.0f);
-    SetWeight(anim[1], attacking ? 1.0f : 0.0f);
-    SetWeight(anim[2], (!attacking && heavy) ? 1.0f : 0.0f);
+    SetWeight(full, attacking ? 0.0f : 1.0f);
+    SetWeight(legs, attacking ? 1.0f : 0.0f);
+    // 10 = ท่ายืนถืออาวุธใหญ่ ถ้าซ้อนกับท่านั่งจะทำให้ขาจมดิน จึงปิดไว้
+    void* armed = GetAnim(Clump(ped), 10);
+    if (armed)
+    {
+        *(float*)((char*)armed + 0x18) = 0;
+        *(float*)((char*)armed + 0x1C) = 0;
+    }
     return true;
 }
 
@@ -155,25 +152,6 @@ DECL_HOOKv(SetMoveAnim, void* ped)
     if (!KeepDuckPose(ped)) SetMoveAnim(ped);
 }
 
-// บันทึกท่าที่กำลังซ้อนกันทุกประมาณ 1 วินาที เพื่อหาสาเหตุขาจมดิน
-static void LogAnims(void* ped)
-{
-    static int frame = 0;
-    if (++frame % 30) return;
-    FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/duck_log.txt", "a");
-    if (!f) return;
-    int slot = *(signed char*)((char*)ped + 0x4A0);
-    fprintf(f, "weapon=%d state=%d |", *(int*)((char*)ped + 0x364 + slot * 24),
-            *(int*)((char*)ped + 0x22C));
-    for (int id = 0; id < 174; ++id)
-    {
-        void* a = GetAnim(Clump(ped), id);
-        if (a) fprintf(f, " %d:%.2f/%.1f", id, *(float*)((char*)a + 0x18), *(float*)((char*)a + 0x1C));
-    }
-    fprintf(f, "\n");
-    fclose(f);
-}
-
 DECL_HOOKv(HudDraw)
 {
     HudDraw();
@@ -193,15 +171,15 @@ DECL_HOOKv(HudDraw)
         if (duck) *(float*)((char*)duck + 0x1C) = -3.0f;
         void* low = GetAnim(Clump(ped), 164);
         if (low) *(float*)((char*)low + 0x1C) = -3.0f;
-        void* high = GetAnim(Clump(ped), 165);
-        if (high) *(float*)((char*)high + 0x1C) = -3.0f;
+        // ลบท่ายืนถืออาวุธที่ปิดไว้ เกมจะใส่กลับเองถ้าอาวุธต้องใช้
+        void* armed = GetAnim(Clump(ped), 10);
+        if (armed) *(float*)((char*)armed + 0x1C) = -4.0f;
         if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 3.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
     if (!wantDuck) sit = 0;
     else if (sit < 1) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
     if (ped) KeepDuckPose(ped);
-    if (ped && wantDuck && Clump(ped)) LogAnims(ped);
     if (inVehicle) return; // อยู่บนรถ: ซ่อนปุ่ม
     const float cell = (BTN.x2 - BTN.x1) / 26;
     for (const Run& n : DUCK_ICON)
