@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.4, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 2.5, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -9,6 +9,8 @@ struct Run   { unsigned char x, y, w, h, r, g, b, a; };
 
 // ตำแหน่งปุ่ม (พิกเซล)
 static const Rect BTN = { 1270, 520, 1380, 630 };
+// พื้นที่ปุ่มกระโดดของเกม (ไม่รับการแตะตอนหมอบ)
+static const Rect JUMP = { 1470, 330, 1590, 446 };
 
 static const Run DUCK_ICON[] = {
 {8,0,1,1,0,0,0,64},{9,0,2,1,0,0,0,192},{11,0,4,1,0,0,0,255},{15,0,2,1,0,0,0,192},{17,0,1,1,0,0,0,64},
@@ -94,6 +96,17 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
     {
         finger = id;
         wantDuck = !wantDuck;
+        return;
+    }
+    static int blocked = -1;
+    if (id == blocked)
+    {
+        if (type == 1) blocked = -1;
+        return;
+    }
+    if (wantDuck && !inVehicle && type == 2 && x >= JUMP.x1 && x <= JUMP.x2 && y >= JUMP.y1 && y <= JUMP.y2)
+    {
+        blocked = id;
         return;
     }
     TouchEvent(type, id, x, y);
