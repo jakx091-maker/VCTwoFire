@@ -1,7 +1,8 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
+#include <stdio.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.0, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.1, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -152,6 +153,33 @@ DECL_HOOKv(SetMoveAnim, void* ped)
     if (!KeepDuckPose(ped)) SetMoveAnim(ped);
 }
 
+// วัดความสูงกระดูก (อ่านอย่างเดียว) เพื่อตั้งให้เท้าติดพื้นเท่าตอนยืน
+// RwFrame: ตำแหน่ง modelling ที่ 0x40, ตำแหน่งในโลกที่ 0x80, ลูก 0x98, พี่น้อง 0x9C
+static void DumpFrame(FILE* f, char* frame, int depth, float baseZ)
+{
+    if (!frame || depth > 8) return;
+    float* local = (float*)(frame + 0x40);
+    float* world = (float*)(frame + 0x80);
+    fprintf(f, " %d:%.3f,%.3f,%.3f,%.3f", depth, local[0], local[1], local[2], world[2] - baseZ);
+    DumpFrame(f, *(char**)(frame + 0x98), depth + 1, baseZ);
+    if (depth > 0) DumpFrame(f, *(char**)(frame + 0x9C), depth, baseZ);
+}
+
+static void LogFeet(void* ped)
+{
+    static int frame = 0, lines = 0;
+    if (++frame % 30 || lines >= 60) return;
+    char* top = *(char**)((char*)Clump(ped) + 4);
+    if (!top) return;
+    FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/duck_feet.txt", "a");
+    if (!f) return;
+    ++lines;
+    fprintf(f, "%s |", wantDuck ? "SIT" : "STAND");
+    DumpFrame(f, top, 0, ((float*)(top + 0x80))[2]);
+    fprintf(f, "\n");
+    fclose(f);
+}
+
 DECL_HOOKv(HudDraw)
 {
     HudDraw();
@@ -180,6 +208,7 @@ DECL_HOOKv(HudDraw)
     if (!wantDuck) sit = 0;
     else if (sit < 1) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
     if (ped) KeepDuckPose(ped);
+    if (ped && Clump(ped) && !FindPlayerVehicle()) LogFeet(ped);
     if (inVehicle) return; // อยู่บนรถ: ซ่อนปุ่ม
     const float cell = (BTN.x2 - BTN.x1) / 26;
     for (const Run& n : DUCK_ICON)
