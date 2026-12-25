@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.9, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 5.0, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -259,6 +259,8 @@ static bool IsDead(void* ped) { return ped && (PedState(ped) == dieState || PedS
 
 // สัดส่วนท่าเดินตอนย่อเดิน: มาก = ก้าวยาว/เร็ว แต่ตัวยกสูงขึ้น
 static const float WALK_MIX = 0.45f;
+// ความเร็วย่อเดิน: มาก = เร็วขึ้น (1.0 = เท่าเดิมของเวอร์ชันก่อน)
+static const float WALK_SPEED = 2.0f;
 static bool moving = false;
 
 static float* Field(void* anim, int off) { return (float*)((char*)anim + off); }
@@ -278,6 +280,7 @@ static void MixWalk(void* ped)
         if (!a) continue;
         *Field(a, 0x18) = (moving && id == 0) ? WALK_MIX * sit : 0;
         *Field(a, 0x1C) = 0;
+        if (id == 0) *Field(a, 0x24) = WALK_SPEED; // 0x24 = ความเร็วแอนิเมชัน
     }
 }
 
@@ -479,6 +482,8 @@ DECL_HOOKv(HudDraw)
         // ลบท่ายืนถืออาวุธที่ปิดไว้ เกมจะใส่กลับเองถ้าอาวุธต้องใช้
         void* armed = GetAnim(Clump(ped), 10);
         if (armed) *(float*)((char*)armed + 0x1C) = -4.0f;
+        void* walk = GetAnim(Clump(ped), 0);
+        if (walk) *Field(walk, 0x24) = 1.0f; // ลุกแล้วคืนความเร็วเดินปกติ
         if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 3.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
