@@ -1,7 +1,7 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 2.5, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 2.6, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -131,11 +131,10 @@ DECL_HOOKv(HudDraw)
     if (wantDuck && !wasDuck && ped)
     {
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
-        SetDuck(ped, 600000);
+        // ไม่เรียก SetDuck เพราะเกมจะล็อกการยิง ใช้แค่ท่านั่ง
     }
     if (wasDuck && !wantDuck && ped && Clump(ped))
     {
-        ClearDuck(ped);
         *(unsigned int*)((char*)ped + 0x15C) &= ~0x10u;
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
         void* duck = GetAnim(Clump(ped), 163);
