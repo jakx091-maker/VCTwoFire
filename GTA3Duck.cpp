@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 3.3, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 3.4, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -156,7 +156,17 @@ static bool KeepDuckPose(void* ped)
     {
         if (id == 163 || id == 164) continue;
         char* a = (char*)GetAnim(Clump(ped), id);
-        if (!a || *(int*)(a + 0x2C) != (int)id || (*(int*)(a + 0x30) & 0x10)) continue; // ข้ามท่าอาวุธ (partial)
+        if (!a || *(int*)(a + 0x2C) != (int)id) continue;
+        if (*(int*)(a + 0x30) & 0x10) // ท่า partial
+        {
+            // ตอนไม่ยิง ปิดด้วย (เช่นท่าหยุดวิ่งที่ค้างจนขากาง) ตอนยิงปล่อยให้ท่าอาวุธทำงาน
+            if (!aiming)
+            {
+                *(float*)(a + 0x18) = 0.0f;
+                if (*(float*)(a + 0x1C) > 0) *(float*)(a + 0x1C) = 0;
+            }
+            continue;
+        }
         if (*(float*)(a + 0x18) > rest) *(float*)(a + 0x18) = rest;
         if (*(float*)(a + 0x1C) > 0)    *(float*)(a + 0x1C) = 0;
     }
