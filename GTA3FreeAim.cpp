@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.7, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.8, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -139,8 +139,6 @@ DECL_HOOKv(HudDraw)
 static const float SPEED = 0.03f; // ความเร็วเดินขณะยิง
 
 static void* (*GetPad)(int) = nullptr;
-static short (*WalkUpDown)(void* pad) = nullptr;
-static short (*WalkLeftRight)(void* pad) = nullptr;
 static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
 static void* walkCamera = nullptr;
@@ -148,6 +146,31 @@ static bool  walking = false;
 static void* (*AddAnim)(void* clump, int group, int anim) = nullptr;
 static int   walkGroup = -1; // กลุ่มท่าเดิน: 0 หน้า, 19 ถอยหลัง, 20 ซ้าย, 21 ขวา
 static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
+
+// กดยิง AK / ลูกซอง / M16 อยู่หรือไม่
+static bool FireHeld()
+{
+    if (!OnFoot()) return false;
+    char* p = (char*)PlayerPed();
+    int slot = *(signed char*)(p + 0x4A0);
+    int weapon = *(int*)(p + 0x364 + slot * 24);
+    if (weapon < 4 || weapon > 6) return false;
+    for (int i = 0; i < FINGERS; ++i)
+        if (firing[i]) return true;
+    return false;
+}
+
+// ตอนกดยิง บอกเกมว่าจอยอยู่กลาง ตัวละครจะหยุดวิ่งและเริ่มยิงได้
+// (ม็อดยังอ่านค่าจอยจริงผ่านฟังก์ชันเดิมเพื่อพาเดิน)
+DECL_HOOK(short, WalkUpDown, void* pad)
+{
+    return FireHeld() ? 0 : WalkUpDown(pad);
+}
+
+DECL_HOOK(short, WalkLeftRight, void* pad)
+{
+    return FireHeld() ? 0 : WalkLeftRight(pad);
+}
 
 DECL_HOOKv(PlayerControl, void* ped)
 {
@@ -269,8 +292,8 @@ ON_MOD_LOAD()
 
     // เดินขณะยิง AK / ลูกซอง (ถ้าหาฟังก์ชันไม่เจอ free aim ยังใช้ได้ตามปกติ)
     GetPad        = (void* (*)(int))aml->GetSym(game, "_ZN4CPad6GetPadEi");
-    WalkUpDown    = (short (*)(void*))aml->GetSym(game, "_ZN4CPad16GetPedWalkUpDownEv");
-    WalkLeftRight = (short (*)(void*))aml->GetSym(game, "_ZN4CPad19GetPedWalkLeftRightEv");
+    uintptr_t udKey = aml->GetSym(game, "_ZN4CPad16GetPedWalkUpDownEv");
+    uintptr_t lrKey = aml->GetSym(game, "_ZN4CPad19GetPedWalkLeftRightEv");
     GetAnim       = (void* (*)(void*, unsigned int))aml->GetSym(game, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
     BlendAnim     = (void* (*)(void*, int, int, float))aml->GetSym(game, "_ZN12CAnimManager14BlendAnimationEP7RpClump12AssocGroupId11AnimationIdf");
     AddAnim       = (void* (*)(void*, int, int))aml->GetSym(game, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId");
@@ -282,6 +305,10 @@ ON_MOD_LOAD()
     if (weaponKey) HOOK(GetWeapon, weaponKey);
     walkCamera    = (void*)aml->GetSym(game, "TheCamera");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
-    if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
+    if (GetPad && udKey && lrKey && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
+        {
         HOOK(PlayerControl, control);
+        HOOK(WalkUpDown, udKey);
+        HOOK(WalkLeftRight, lrKey);
+        }
 }
