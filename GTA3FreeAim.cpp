@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 1.2, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.0, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -88,6 +88,56 @@ DECL_HOOKv(HudDraw)
     HudDraw();
 }
 
+static const float SPEED = 0.035f; // ความเร็วเดินขณะยิง
+
+static void* (*GetPad)(int) = nullptr;
+static short (*WalkUpDown)(void* pad) = nullptr;
+static short (*WalkLeftRight)(void* pad) = nullptr;
+static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
+static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
+static void* walkCamera = nullptr;
+static bool  walking = false;
+
+DECL_HOOKv(PlayerControl, void* ped)
+{
+    PlayerControl(ped);
+
+    char* p = (char*)ped;
+    void* clump = *(void**)(p + 0x4C);
+    if (!clump) return;
+    int slot   = *(signed char*)(p + 0x4A0);
+    int weapon = *(int*)(p + 0x364 + slot * 24);
+    bool shooting = *(int*)(p + 0x22C) == 16 && (weapon == 4 || weapon == 5); // 4 = ลูกซอง, 5 = AK
+
+    void* pad = GetPad(0);
+    float ud = shooting ? -WalkUpDown(pad) / 128.0f : 0;
+    float lr = shooting ?  WalkLeftRight(pad) / 128.0f : 0;
+    float push = sqrtf(ud * ud + lr * lr);
+
+    if (shooting && push > 0.2f)
+    {
+        V3 f = CamFront(walkCamera);
+        float len = sqrtf(f.x * f.x + f.y * f.y);
+        if (len < 0.001f) return;
+        f.x /= len; f.y /= len;
+        float s = SPEED / (push > 1 ? push : 1);
+        *(float*)(p + 0x7C) = (f.x * ud + f.y * lr) * s; // ความเร็วแกน x
+        *(float*)(p + 0x80) = (f.y * ud - f.x * lr) * s; // ความเร็วแกน y
+
+        // ขาใช้ท่าเดิน (0) แขนยังเป็นท่ายิง
+        void* walk = GetAnim(clump, 0);
+        if (!walk || *(float*)((char*)walk + 0x1C) < 0) BlendAnim(clump, 0, 0, 8.0f);
+        walking = true;
+    }
+    else if (walking)
+    {
+        walking = false;
+        *(float*)(p + 0x7C) = 0;
+        *(float*)(p + 0x80) = 0;
+        BlendAnim(clump, 0, 3, 8.0f); // กลับท่ายืน
+    }
+}
+
 ON_MOD_LOAD()
 {
     void* game = aml->GetLibHandle("libR1.so");
@@ -111,4 +161,15 @@ ON_MOD_LOAD()
         if (process && UsingMouseCam) HOOK(CamProcess, process);
     }
     HOOK(HudDraw, hud);
+
+    // เดินขณะยิง AK / ลูกซอง (ถ้าหาฟังก์ชันไม่เจอ free aim ยังใช้ได้ตามปกติ)
+    GetPad        = (void* (*)(int))aml->GetSym(game, "_ZN4CPad6GetPadEi");
+    WalkUpDown    = (short (*)(void*))aml->GetSym(game, "_ZN4CPad16GetPedWalkUpDownEv");
+    WalkLeftRight = (short (*)(void*))aml->GetSym(game, "_ZN4CPad19GetPedWalkLeftRightEv");
+    GetAnim       = (void* (*)(void*, unsigned int))aml->GetSym(game, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
+    BlendAnim     = (void* (*)(void*, int, int, float))aml->GetSym(game, "_ZN12CAnimManager14BlendAnimationEP7RpClump12AssocGroupId11AnimationIdf");
+    walkCamera    = (void*)aml->GetSym(game, "TheCamera");
+    uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
+    if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control)
+        HOOK(PlayerControl, control);
 }
