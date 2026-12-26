@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.2, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.4, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -103,10 +103,6 @@ DECL_HOOKv(HudDraw)
 {
     if (ready) *useMouseAim = true;
     HudDraw();
-    // ทดสอบ: สี่เหลี่ยมหนึ่งอันต่อหนึ่งนิ้วที่ม็อดรับได้
-    float tx = 600;
-    for (int i = 0; DrawRect && i < FINGERS; ++i)
-        if (down[i]) { DrawRect({ tx, 10, tx + 30, 40 }, { 0, 255, 0, 220 }); tx += 40; }
 }
 
 static const float SPEED = 0.03f; // ความเร็วเดินขณะยิง
@@ -127,6 +123,24 @@ DECL_HOOKv(PlayerControl, void* ped)
     char* p = (char*)ped;
     void* clump = *(void**)(p + 0x4C);
     if (!clump) return;
+    // ตอนนั่ง (ท่า 163/164 จากม็อดหมอบ) ห้ามเดิน ไม่ให้ตัวไถล
+    float duck = 0;
+    for (int id = 163; id <= 164; ++id)
+    {
+        void* a = GetAnim(clump, id);
+        if (a) duck += *(float*)((char*)a + 0x18);
+    }
+    if (duck > 0.5f)
+    {
+        *(float*)(p + 0x7C) = 0;
+        *(float*)(p + 0x80) = 0;
+        void* walk = GetAnim(clump, 0);
+        if (walk) *(float*)((char*)walk + 0x1C) = -8.0f; // เอาท่าเดินออก
+        walking = false;
+        hold = 0;
+        return;
+    }
+
     int slot   = *(signed char*)(p + 0x4A0);
     int weapon = *(int*)(p + 0x364 + slot * 24);
     if (weapon < 4 || weapon > 6) hold = 0;              // 4 = ลูกซอง, 5 = AK, 6 = M16
