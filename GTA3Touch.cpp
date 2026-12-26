@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <pthread.h>
 
 // จดลงไฟล์ เพื่อดูว่าติดขั้นไหน
 static void LOG(const char* fmt, ...)
@@ -20,7 +21,7 @@ static void LOG(const char* fmt, ...)
     fclose(f);
 }
 
-MYMOD(net.example.gta3touch, GTA3Touch, 1.1, You)
+MYMOD(net.example.gta3touch, GTA3Touch, 1.2, You)
 
 // ตำแหน่งจาก libR1.so ไฟล์นี้เท่านั้น
 static const uintptr_t STUB    = 0x1073fd;  // multiTouchEvent4 เดิม (ฟังก์ชันว่าง)
@@ -30,6 +31,37 @@ static const uintptr_t JAVA_VM = 0x39ccd8;  // ค่าที่ NVThreadInit �
 static void (*TouchEvent)(int type, int id, int x, int y) = nullptr;
 static bool active[4];
 static int  lastX[4], lastY[4];
+
+// คิวการแตะ: เธรดหน้าจอใส่เข้าคิว แล้วเธรดเกมเป็นผู้หยิบไปทำ
+struct Touch { int type, id, x, y; };
+static Touch queue[256];
+static int head = 0, tail = 0;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void Push(int type, int id, int x, int y)
+{
+    pthread_mutex_lock(&lock);
+    int next = (tail + 1) % 256;
+    if (next != head) { queue[tail] = { type, id, x, y }; tail = next; }
+    pthread_mutex_unlock(&lock);
+}
+
+DECL_HOOK(int, ProcessEvents, int flag)
+{
+    static int sent = 0;
+    for (;;)
+    {
+        pthread_mutex_lock(&lock);
+        bool has = head != tail;
+        Touch t = {};
+        if (has) { t = queue[head]; head = (head + 1) % 256; }
+        pthread_mutex_unlock(&lock);
+        if (!has) break;
+        TouchEvent(t.type, t.id, t.x, t.y);
+        if (sent < 5) { ++sent; LOG("game got type=%d id=%d x=%d y=%d", t.type, t.id, t.x, t.y); }
+    }
+    return ProcessEvents(flag);
+}
 
 static jboolean MultiTouch4(JNIEnv* env, jobject, jint, jint, jint, jint, jint, jint,
                             jint, jint, jint, jint, jobject event)
@@ -59,22 +91,22 @@ static jboolean MultiTouch4(JNIEnv* env, jobject, jint, jint, jint, jint, jint, 
         // 0/5 = กด, 1/6 = ปล่อย, 2 = ลาก, 3 = ยกเลิก
         if ((action == 0 || action == 5) && i == index)
         {
-            if (active[id]) TouchEvent(1, id, lastX[id], lastY[id]);
+            if (active[id]) Push(1, id, lastX[id], lastY[id]);
             active[id] = true;
-            TouchEvent(2, id, x, y);
+            Push(2, id, x, y);
         }
         else if ((((action == 1 || action == 6) && i == index) || action == 3) && active[id])
         {
             active[id] = false;
-            TouchEvent(1, id, x, y);
+            Push(1, id, x, y);
         }
         else if (action == 2 && active[id] && (x != lastX[id] || y != lastY[id]))
-            TouchEvent(3, id, x, y);
+            Push(3, id, x, y);
         lastX[id] = x; lastY[id] = y;
     }
     if (action == 1 || action == 3) // ยกนิ้วสุดท้ายแล้ว ปล่อยทุกนิ้วที่ค้าง
         for (int id = 0; id < 4; ++id)
-            if (active[id]) { active[id] = false; TouchEvent(1, id, lastX[id], lastY[id]); }
+            if (active[id]) { active[id] = false; Push(1, id, lastX[id], lastY[id]); }
     return JNI_TRUE;
 }
 
@@ -86,7 +118,11 @@ ON_MOD_LOAD()
     if (!base || !game) { LOG("libR1 not found"); return; }
     TouchEvent = (void (*)(int, int, int, int))aml->GetSym(game, "_Z14AND_TouchEventiiii");
     void** slot = (void**)(base + SLOT);
+    uintptr_t process = aml->GetSym(game, "_Z13ProcessEventsb");
+    if (!process) { LOG("ProcessEvents not found"); return; }
     if (!TouchEvent || (uintptr_t)*slot != base + STUB) { LOG("unsupported: event=%p slot=%p base=%p", (void*)TouchEvent, *slot, (void*)base); return; }
+
+    HOOK(ProcessEvents, process);
 
     // 1) แก้ตาราง เผื่อเกมยังไม่ได้ลงทะเบียนฟังก์ชัน
     long page = sysconf(_SC_PAGESIZE);
