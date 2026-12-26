@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.5, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.6, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -118,6 +118,38 @@ static void* (*AddAnim)(void* clump, int group, int anim) = nullptr;
 static int   walkGroup = -1; // กลุ่มท่าเดิน: 0 หน้า, 19 ถอยหลัง, 20 ซ้าย, 21 ขวา
 static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
 
+// ตรึงท่าส่วนบน: ค้างท่ายิงไว้ระหว่างจังหวะนัด
+static const float AIM_TIME = 0.25f; // เฟรมที่ค้าง (วินาที) ปรับถ้าปืนไม่ตรงท่าเล็ง
+static void* (*MainPartial)(void* clump) = nullptr;
+static void  (*SetTime)(void* assoc, float t) = nullptr;
+static int aimAnim = -1;
+
+static void HoldUpperBody(void* clump, bool active, bool firing)
+{
+    if (!MainPartial || !SetTime) return;
+    if (!active)
+    {
+        void* a = aimAnim >= 0 ? GetAnim(clump, aimAnim) : nullptr;
+        if (a) *(float*)((char*)a + 0x1C) = -8.0f;
+        aimAnim = -1;
+        return;
+    }
+    if (firing) // จำหมายเลขท่ายิงของปืนที่ใช้อยู่
+    {
+        void* m = MainPartial(clump);
+        for (int id = 0; m && id < 170; ++id)
+            if (id != 163 && id != 164 && GetAnim(clump, id) == m) { aimAnim = id; break; }
+    }
+    if (aimAnim < 0) return;
+    void* a = GetAnim(clump, aimAnim);
+    if (!a) a = AddAnim(clump, 0, aimAnim);
+    if (!a) return;
+    *(float*)((char*)a + 0x18) = 1.0f;
+    *(float*)((char*)a + 0x1C) = 0;
+    *(float*)((char*)a + 0x24) = firing ? 1.0f : 0.0f; // ความเร็วท่า
+    if (!firing) SetTime(a, AIM_TIME);
+}
+
 DECL_HOOKv(PlayerControl, void* ped)
 {
     PlayerControl(ped);
@@ -149,6 +181,7 @@ DECL_HOOKv(PlayerControl, void* ped)
     else if (*(int*)(p + 0x22C) == 16) hold = 25;        // 16 = กำลังยิง
     else if (hold > 0) --hold;
     bool shooting = hold > 0;
+    HoldUpperBody(clump, shooting, *(int*)(p + 0x22C) == 16);
 
     void* pad = GetPad(0);
     float ud = shooting ? -WalkUpDown(pad) / 128.0f : 0;
@@ -245,6 +278,8 @@ ON_MOD_LOAD()
     AddAnim       = (void* (*)(void*, int, int))aml->GetSym(game, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId");
     walkCamera    = (void*)aml->GetSym(game, "TheCamera");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
+    MainPartial = (void* (*)(void*))aml->GetSym(game, "_Z41RpAnimBlendClumpGetMainPartialAssociationP7RpClump");
+    SetTime     = (void (*)(void*, float))aml->GetSym(game, "_ZN21CAnimBlendAssociation14SetCurrentTimeEf");
     if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
         HOOK(PlayerControl, control);
 }
