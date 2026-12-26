@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.7, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.6, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -12,6 +12,9 @@ static const float AIM_SCALE = 0.56f;
 
 // ระยะที่ถอยกล้องเพิ่ม (เมตรในเกม) มากขึ้น = ไกลขึ้น
 static const float CAM_BACK = 1.6f;
+
+// หมุนตัวตอนยิง (เรเดียน): ติดลบ = หันขวา, บวก = หันซ้าย
+static const float AIM_YAW = -0.04f;
 
 struct V3 { float x, y, z; };
 struct Mouse { bool buttons[7]; float x, y; };
@@ -118,70 +121,6 @@ static void* (*AddAnim)(void* clump, int group, int anim) = nullptr;
 static int   walkGroup = -1; // กลุ่มท่าเดิน: 0 หน้า, 19 ถอยหลัง, 20 ซ้าย, 21 ขวา
 static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
 
-// ตรึงท่าส่วนบน: ค้างท่ายิงไว้ระหว่างจังหวะนัด
-static const float AIM_TIME = 0.25f; // เฟรมที่ค้าง (วินาที) ปรับถ้าปืนไม่ตรงท่าเล็ง
-static void* (*MainPartial)(void* clump) = nullptr;
-static void  (*SetTime)(void* assoc, float t) = nullptr;
-static int aimAnim = -1;
-
-static void HoldUpperBody(void* clump, bool active, bool firing)
-{
-    if (!MainPartial || !SetTime) return;
-    if (!active)
-    {
-        void* a = aimAnim >= 0 ? GetAnim(clump, aimAnim) : nullptr;
-        if (a) *(float*)((char*)a + 0x1C) = -8.0f;
-        aimAnim = -1;
-        return;
-    }
-    if (firing) // จำหมายเลขท่ายิงของปืนที่ใช้อยู่
-    {
-        void* m = MainPartial(clump);
-        for (int id = 0; m && id < 170; ++id)
-            if (id != 163 && id != 164 && GetAnim(clump, id) == m) { aimAnim = id; break; }
-    }
-    if (aimAnim < 0) return;
-    void* a = GetAnim(clump, aimAnim);
-    if (!a) a = AddAnim(clump, 0, aimAnim);
-    if (!a) return;
-    *(float*)((char*)a + 0x18) = 1.0f;
-    *(float*)((char*)a + 0x1C) = 0;
-    *(float*)((char*)a + 0x24) = firing ? 1.0f : 0.0f; // ความเร็วท่า
-    if (!firing) SetTime(a, AIM_TIME);
-}
-
-// ล็อกกระดูกส่วนบน: จำท่าเล็งไว้ แล้วเขียนทับหลังเกมอัปเดตแอนิเมชันทุกเฟรม
-static const char* BONES[] = { "Smid", "Storso", "Shead", "Supperarml", "Supperarmr",
-                               "Slowerarml", "Slowerarmr", "SLhand", "SRhand" };
-static const int NB = sizeof(BONES) / sizeof(BONES[0]);
-static const int CAPTURE_AFTER = 12; // รอกี่เฟรมหลังเริ่มยิงให้ยกปืนสุดก่อนจำท่า
-static void* (*FindBone)(void* clump, const char* name) = nullptr;
-static void* lockClump = nullptr; // null = ไม่ล็อก
-static int   lockFrames = 0;
-static float pose[NB][12];
-
-DECL_HOOKv(UpdateAnims, void* clump, float dt)
-{
-    UpdateAnims(clump, dt);
-    if (clump != lockClump || !FindBone) return;
-    if (lockFrames <= CAPTURE_AFTER) ++lockFrames;
-    if (lockFrames < CAPTURE_AFTER) return;
-    for (int i = 0; i < NB; ++i)
-    {
-        void* bone = FindBone(clump, BONES[i]);
-        if (!bone) continue;
-        char* frame = *(char**)((char*)bone + 0x10);
-        if (!frame) continue;
-        float* m = (float*)(frame + 0x10); // เมทริกซ์ของกระดูก
-        for (int k = 0; k < 12; ++k)
-        {
-            if (k % 4 == 3) continue;
-            if (lockFrames == CAPTURE_AFTER) pose[i][k] = m[k];
-            else m[k] = pose[i][k];
-        }
-    }
-}
-
 DECL_HOOKv(PlayerControl, void* ped)
 {
     PlayerControl(ped);
@@ -198,7 +137,6 @@ DECL_HOOKv(PlayerControl, void* ped)
     }
     if (duck > 0.5f)
     {
-        lockClump = nullptr;
         *(float*)(p + 0x7C) = 0;
         *(float*)(p + 0x80) = 0;
         void* walk = GetAnim(clump, 0);
@@ -214,11 +152,20 @@ DECL_HOOKv(PlayerControl, void* ped)
     else if (*(int*)(p + 0x22C) == 16) hold = 25;        // 16 = กำลังยิง
     else if (hold > 0) --hold;
     bool shooting = hold > 0;
-    static int lockWeapon = -1;
-    if (!shooting || weapon != lockWeapon) lockFrames = 0; // จำท่าใหม่
-    lockWeapon = weapon;
-    lockClump = shooting ? clump : nullptr;
-    HoldUpperBody(clump, shooting, *(int*)(p + 0x22C) == 16);
+
+    // ขณะยิง บังคับให้ตัวหันตามกล้อง ไม่ให้เฉียงตามทิศเดิน
+    if (shooting)
+    {
+        V3 c = CamFront(walkCamera);
+        if (c.x * c.x + c.y * c.y > 0.000001f)
+        {
+            float h = atan2f(-c.x, c.y) + AIM_YAW;
+            // เมทริกซ์ของตัวละคร: ขวา 0x04, หน้า 0x14, บน 0x24
+            *(V3*)(p + 0x04) = {  cosf(h), sinf(h), 0 };
+            *(V3*)(p + 0x14) = { -sinf(h), cosf(h), 0 };
+            *(V3*)(p + 0x24) = { 0, 0, 1 };
+        }
+    }
 
     void* pad = GetPad(0);
     float ud = shooting ? -WalkUpDown(pad) / 128.0f : 0;
@@ -315,11 +262,6 @@ ON_MOD_LOAD()
     AddAnim       = (void* (*)(void*, int, int))aml->GetSym(game, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId");
     walkCamera    = (void*)aml->GetSym(game, "TheCamera");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
-    MainPartial = (void* (*)(void*))aml->GetSym(game, "_Z41RpAnimBlendClumpGetMainPartialAssociationP7RpClump");
-    SetTime     = (void (*)(void*, float))aml->GetSym(game, "_ZN21CAnimBlendAssociation14SetCurrentTimeEf");
-    FindBone = (void* (*)(void*, const char*))aml->GetSym(game, "_Z25RpAnimBlendClumpFindFrameP7RpClumpPKc");
-    uintptr_t update = aml->GetSym(game, "_Z32RpAnimBlendClumpUpdateAnimationsP7RpClumpf");
-    if (update && FindBone) HOOK(UpdateAnims, update);
     if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
         HOOK(PlayerControl, control);
 }
