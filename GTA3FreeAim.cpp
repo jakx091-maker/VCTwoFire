@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.4, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.5, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -114,6 +114,8 @@ static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
 static void* walkCamera = nullptr;
 static bool  walking = false;
+static void* (*AddAnim)(void* clump, int group, int anim) = nullptr;
+static int   walkGroup = -1; // กลุ่มท่าเดิน: 0 หน้า, 19 ถอยหลัง, 20 ซ้าย, 21 ขวา
 static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
 
 DECL_HOOKv(PlayerControl, void* ped)
@@ -164,8 +166,23 @@ DECL_HOOKv(PlayerControl, void* ped)
         *(float*)(p + 0x80) = (f.y * ud - f.x * lr) * s; // ความเร็วแกน y
 
         // บังคับขาใช้ท่าเดิน (0) และเอาท่าวิ่ง/ยืนออก แขนยังเป็นท่ายิง
+        // เลือกท่าตามทิศจอย: ข้างมากกว่าหน้าหลังใช้ท่าเดินข้าง
+        int group = 0;
+        if (fabsf(lr) > fabsf(ud)) group = lr < 0 ? 20 : 21;
+        else if (ud < 0) group = 19;
+
         void* walk = GetAnim(clump, 0);
-        if (!walk) { BlendAnim(clump, 0, 0, 8.0f); walk = GetAnim(clump, 0); }
+        if (!walking || group != walkGroup || !walk)
+        {
+            // ต้องเอาท่าเดินเดิมออกแล้วเพิ่มใหม่ เพราะทุกทิศใช้หมายเลขท่าเดียวกัน
+            if (walk)
+            {
+                *(float*)((char*)walk + 0x18) = 0;
+                *(float*)((char*)walk + 0x1C) = -8.0f;
+            }
+            walk = AddAnim(clump, group, 0);
+            walkGroup = group;
+        }
         if (walk)
         {
             *(float*)((char*)walk + 0x18) = 1.0f;
@@ -188,6 +205,8 @@ DECL_HOOKv(PlayerControl, void* ped)
         walking = false;
         *(float*)(p + 0x7C) = 0;
         *(float*)(p + 0x80) = 0;
+        void* walk = GetAnim(clump, 0);
+        if (walk) *(float*)((char*)walk + 0x1C) = -8.0f;
         BlendAnim(clump, 0, 3, 8.0f); // กลับท่ายืน
     }
 }
@@ -223,8 +242,9 @@ ON_MOD_LOAD()
     WalkLeftRight = (short (*)(void*))aml->GetSym(game, "_ZN4CPad19GetPedWalkLeftRightEv");
     GetAnim       = (void* (*)(void*, unsigned int))aml->GetSym(game, "_Z30RpAnimBlendClumpGetAssociationP7RpClumpj");
     BlendAnim     = (void* (*)(void*, int, int, float))aml->GetSym(game, "_ZN12CAnimManager14BlendAnimationEP7RpClump12AssocGroupId11AnimationIdf");
+    AddAnim       = (void* (*)(void*, int, int))aml->GetSym(game, "_ZN12CAnimManager12AddAnimationEP7RpClump12AssocGroupId11AnimationId");
     walkCamera    = (void*)aml->GetSym(game, "TheCamera");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
-    if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control)
+    if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
         HOOK(PlayerControl, control);
 }
