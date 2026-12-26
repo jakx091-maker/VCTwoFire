@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.6, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.7, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -33,6 +33,13 @@ static bool down[FINGERS]; // ใช้ทดสอบว่าเกมส่�
 static bool aimOn[FINGERS];
 static int  fx[FINGERS], fy[FINGERS];
 
+// ตำแหน่งปุ่มยิงเป็นสัดส่วนของจอ (0 = ซ้าย/บน, 1 = ขวา/ล่าง) ถ้าย้ายปุ่มให้แก้ตรงนี้
+static const float FIRE_X1 = 0.75f, FIRE_X2 = 0.90f;
+static const float FIRE_Y1 = 0.54f, FIRE_Y2 = 0.82f;
+static int* rsGlobal = nullptr; // [1] = กว้างจอ, [2] = สูงจอ
+static bool lockOn[FINGERS];    // นิ้วที่เริ่มกดบนปุ่มยิง
+static int  lockX[FINGERS], lockY[FINGERS];
+
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
     // type: 1 = ปล่อย, 2 = กด, 3 = ลาก
@@ -45,11 +52,23 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
             bool fireButton = x < 230 && y < 210; // ปุ่มยิงซ้ายบน: กดค้างแล้วลากเพื่อเล็งได้
             aimOn[id] = x > 500 || fireButton;
             fx[id] = x; fy[id] = y;
+
+            int w = rsGlobal ? rsGlobal[1] : 1612;
+            int h = rsGlobal ? rsGlobal[2] : 720;
+            bool mainFire = x > w * FIRE_X1 && x < w * FIRE_X2 && y > h * FIRE_Y1 && y < h * FIRE_Y2;
+            lockOn[id] = fireButton || mainFire;
+            lockX[id] = x; lockY[id] = y;
         }
         else if (aimOn[id])
         {
             if (type == 3) { moveX += x - fx[id]; moveY += y - fy[id]; fx[id] = x; fy[id] = y; }
             if (type == 1 || type == 4) aimOn[id] = false;
+        }
+        // ส่งตำแหน่งตอนเริ่มกดให้เกม ลากออกไปแล้วเกมยังนับว่ากดปุ่มยิงอยู่
+        if (lockOn[id])
+        {
+            x = lockX[id]; y = lockY[id];
+            if (type == 1 || type == 4) lockOn[id] = false;
         }
     }
     TouchEvent(type, id, x, y);
@@ -242,6 +261,7 @@ ON_MOD_LOAD()
     CamFront    = (V3 (*)(void*))aml->GetSym(game, "_ZN7CCamera18FindCamFrontVectorEv");
     uintptr_t process = aml->GetSym(game, "_ZN4CCam7ProcessEv");
     UsingMouseCam = (bool (*)(void*))aml->GetSym(game, "_ZN4CCam22Using3rdPersonMouseCamEv");
+    rsGlobal = (int*)aml->GetSym(game, "RsGlobal");
     ready = useMouseAim && mouse && touch && pads;
     if (ready)
     {
