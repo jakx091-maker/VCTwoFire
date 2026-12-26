@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.0, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.1, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -19,18 +19,29 @@ struct Mouse { bool buttons[7]; float x, y; };
 static bool*  useMouseAim = nullptr;
 static Mouse* mouse = nullptr;
 static V3 (*CamFront)(void* camera) = nullptr;
-static int   aimFinger = -1, lastX = 0, lastY = 0;
 static float moveX = 0, moveY = 0;
 static bool  ready = false;
+
+static const int FINGERS = 10;
+static bool aimOn[FINGERS];
+static int  fx[FINGERS], fy[FINGERS];
 
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
     // type: 1 = ปล่อย, 2 = กด, 3 = ลาก
-    if (type == 2 && aimFinger == -1 && x > 500) { aimFinger = id; lastX = x; lastY = y; }
-    else if (id == aimFinger)
+    if (id >= 0 && id < FINGERS)
     {
-        if (type == 3) { moveX += x - lastX; moveY += y - lastY; lastX = x; lastY = y; }
-        if (type == 1) aimFinger = -1;
+        if (type == 2)
+        {
+            bool fireButton = x < 230 && y < 210; // ปุ่มยิงซ้ายบน: กดค้างแล้วลากเพื่อเล็งได้
+            aimOn[id] = x > 500 || fireButton;
+            fx[id] = x; fy[id] = y;
+        }
+        else if (aimOn[id])
+        {
+            if (type == 3) { moveX += x - fx[id]; moveY += y - fy[id]; fx[id] = x; fy[id] = y; }
+            if (type == 1) aimOn[id] = false;
+        }
     }
     TouchEvent(type, id, x, y);
 }
@@ -88,7 +99,7 @@ DECL_HOOKv(HudDraw)
     HudDraw();
 }
 
-static const float SPEED = 0.035f; // ความเร็วเดินขณะยิง
+static const float SPEED = 0.03f; // ความเร็วเดินขณะยิง
 
 static void* (*GetPad)(int) = nullptr;
 static short (*WalkUpDown)(void* pad) = nullptr;
@@ -97,6 +108,7 @@ static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
 static void* walkCamera = nullptr;
 static bool  walking = false;
+static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
 
 DECL_HOOKv(PlayerControl, void* ped)
 {
@@ -107,7 +119,10 @@ DECL_HOOKv(PlayerControl, void* ped)
     if (!clump) return;
     int slot   = *(signed char*)(p + 0x4A0);
     int weapon = *(int*)(p + 0x364 + slot * 24);
-    bool shooting = *(int*)(p + 0x22C) == 16 && (weapon == 4 || weapon == 5); // 4 = ลูกซอง, 5 = AK
+    if (weapon != 4 && weapon != 5) hold = 0;            // 4 = ลูกซอง, 5 = AK
+    else if (*(int*)(p + 0x22C) == 16) hold = 25;        // 16 = กำลังยิง
+    else if (hold > 0) --hold;
+    bool shooting = hold > 0;
 
     void* pad = GetPad(0);
     float ud = shooting ? -WalkUpDown(pad) / 128.0f : 0;
@@ -124,9 +139,24 @@ DECL_HOOKv(PlayerControl, void* ped)
         *(float*)(p + 0x7C) = (f.x * ud + f.y * lr) * s; // ความเร็วแกน x
         *(float*)(p + 0x80) = (f.y * ud - f.x * lr) * s; // ความเร็วแกน y
 
-        // ขาใช้ท่าเดิน (0) แขนยังเป็นท่ายิง
+        // บังคับขาใช้ท่าเดิน (0) และเอาท่าวิ่ง/ยืนออก แขนยังเป็นท่ายิง
         void* walk = GetAnim(clump, 0);
-        if (!walk || *(float*)((char*)walk + 0x1C) < 0) BlendAnim(clump, 0, 0, 8.0f);
+        if (!walk) { BlendAnim(clump, 0, 0, 8.0f); walk = GetAnim(clump, 0); }
+        if (walk)
+        {
+            *(float*)((char*)walk + 0x18) = 1.0f;
+            *(float*)((char*)walk + 0x1C) = 0;
+        }
+        static const int others[] = { 1, 2, 3, 4, 5, 6 }; // วิ่ง วิ่งเร็ว ยืน ออกตัว หยุดวิ่ง
+        for (int other : others)
+        {
+            void* a = GetAnim(clump, other);
+            if (a)
+            {
+                *(float*)((char*)a + 0x18) = 0;
+                *(float*)((char*)a + 0x1C) = -8.0f;
+            }
+        }
         walking = true;
     }
     else if (walking)
