@@ -2,10 +2,11 @@
 #include <android/log.h>
 #include <math.h>
 #include <stdio.h>
+#include <chrono>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "VCCrouch", __VA_ARGS__)
 
-MYMOD(net.example.vccrouch, VCCrouch, 2.2, You)
+MYMOD(net.example.vccrouch, VCCrouch, 2.3, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -22,6 +23,33 @@ static void* (*FindPlayerVehicle)() = nullptr;
 static const unsigned char* cutsceneRunning = nullptr;
 static const unsigned char* theCamera = nullptr;
 static bool hidden = false;
+static bool showButton = false; // ตั้ง button=1 ในไฟล์ตั้งค่าถ้าอยากได้ปุ่มด้วย
+
+static long long NowMs()
+{
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// แตะจอย (ซ้ายล่าง) สั้นๆ แล้วแตะซ้ำ = หมอบ/ลุก
+static void CheckDoubleTap(int type, int id, int x, int y)
+{
+    static int finger = -1, downX = 0, downY = 0;
+    static long long downAt = 0, lastTap = 0;
+    if (type == 2 && finger == -1 && x < 650 && y > 380)
+    {
+        finger = id; downX = x; downY = y; downAt = NowMs();
+        if (!hidden && lastTap && downAt - lastTap < 350) { duckTap = true; lastTap = 0; downAt = 0; }
+    }
+    else if (id == finger && (type == 1 || type == 4))
+    {
+        long long now = NowMs();
+        // นับเป็นการแตะเฉพาะที่กดสั้นและแทบไม่ลาก การเดินปกติจึงไม่นับ
+        bool quick = downAt && now - downAt < 250 && (x - downX) * (x - downX) + (y - downY) * (y - downY) < 40 * 40;
+        lastTap = quick ? now : 0;
+        finger = -1;
+    }
+}
 
 static const Run DUCK_ICON[] = {
 {15,0,1,1,24,24,24,45},{16,0,1,1,24,24,24,135},{17,0,2,1,24,24,24,180},{19,0,4,2,24,24,24,225},{23,0,2,1,24,24,24,180},
@@ -118,12 +146,13 @@ static const Run DUCK_ICON[] = {
 
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
+    CheckDoubleTap(type, id, x, y); // ส่งการแตะต่อให้เกมตามปกติ
     if (duckFinger == id)
     {
         if (type == 1) duckFinger = -1;
         return;
     }
-    if (!hidden && type == 2 && x >= DUCK_RECT.x1 && x <= DUCK_RECT.x2 && y >= DUCK_RECT.y1 && y <= DUCK_RECT.y2)
+    if (showButton && !hidden && type == 2 && x >= DUCK_RECT.x1 && x <= DUCK_RECT.x2 && y >= DUCK_RECT.y1 && y <= DUCK_RECT.y2)
     {
         duckFinger = id;
         duckTap = true;
@@ -152,12 +181,15 @@ DECL_HOOKv(HudDraw)
     }
     if (hidden) { duckTap = false; duckNow = false; return; }
     const float cell = (DUCK_RECT.x2 - DUCK_RECT.x1) / 42;
+    if (showButton)
+    {
     for (const Run& n : DUCK_ICON)
     {
         Color c = { n.r, n.g, n.b, (unsigned char)(duckFinger != -1 && n.a < 255 ? 180 : n.a) };
         Rect px = { DUCK_RECT.x1 + n.x * cell, DUCK_RECT.y1 + n.y * cell,
                     DUCK_RECT.x1 + (n.x + n.w) * cell, DUCK_RECT.y1 + (n.y + n.h) * cell };
         DrawRect(px, c);
+    }
     }
     duckNow = duckTap;
     duckTap = false;
@@ -178,12 +210,13 @@ static void LoadConfig()
             if (sscanf(line, " x = %f", &v) == 1) x = v;
             else if (sscanf(line, " y = %f", &v) == 1) y = v;
             else if (sscanf(line, " size = %f", &v) == 1) size = v;
+            else if (sscanf(line, " button = %f", &v) == 1) showButton = v != 0;
         }
         fclose(f);
     }
     else if ((f = fopen(path, "w")))
     {
-        fprintf(f, "x=1226\ny=550\nsize=104\n");
+        fprintf(f, "x=1226\ny=550\nsize=104\nbutton=0\n");
         fclose(f);
     }
     else LOG("cannot create config: %s", path);
