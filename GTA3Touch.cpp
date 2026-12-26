@@ -4,10 +4,23 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <android/log.h>
+#include <stdio.h>
+#include <stdarg.h>
 
-#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "GTA3Touch", __VA_ARGS__)
+// จดลงไฟล์ เพื่อดูว่าติดขั้นไหน
+static void LOG(const char* fmt, ...)
+{
+    FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/gta3touch_log.txt", "a");
+    if (!f) return;
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(f, fmt, args);
+    va_end(args);
+    fputc('\n', f);
+    fclose(f);
+}
 
-MYMOD(net.example.gta3touch, GTA3Touch, 1.0, You)
+MYMOD(net.example.gta3touch, GTA3Touch, 1.1, You)
 
 // ตำแหน่งจาก libR1.so ไฟล์นี้เท่านั้น
 static const uintptr_t STUB    = 0x1073fd;  // multiTouchEvent4 เดิม (ฟังก์ชันว่าง)
@@ -21,6 +34,8 @@ static int  lastX[4], lastY[4];
 static jboolean MultiTouch4(JNIEnv* env, jobject, jint, jint, jint, jint, jint, jint,
                             jint, jint, jint, jint, jobject event)
 {
+    static int calls = 0;
+    if (calls < 5) LOG("touch call %d", ++calls);
     if (!event || !TouchEvent) return JNI_TRUE;
     jclass cls = env->GetObjectClass(event);
     jmethodID getMasked = env->GetMethodID(cls, "getActionMasked", "()I");
@@ -65,12 +80,13 @@ static jboolean MultiTouch4(JNIEnv* env, jobject, jint, jint, jint, jint, jint, 
 
 ON_MOD_LOAD()
 {
+    LOG("--- mod loaded ---");
     uintptr_t base = aml->GetLib("libR1.so");
     void* game = aml->GetLibHandle("libR1.so");
-    if (!base || !game) return;
+    if (!base || !game) { LOG("libR1 not found"); return; }
     TouchEvent = (void (*)(int, int, int, int))aml->GetSym(game, "_Z14AND_TouchEventiiii");
     void** slot = (void**)(base + SLOT);
-    if (!TouchEvent || (uintptr_t)*slot != base + STUB) { LOG("unsupported libR1.so"); return; }
+    if (!TouchEvent || (uintptr_t)*slot != base + STUB) { LOG("unsupported: event=%p slot=%p base=%p", (void*)TouchEvent, *slot, (void*)base); return; }
 
     // 1) แก้ตาราง เผื่อเกมยังไม่ได้ลงทะเบียนฟังก์ชัน
     long page = sysconf(_SC_PAGESIZE);
@@ -81,13 +97,15 @@ ON_MOD_LOAD()
         mprotect(start, page, PROT_READ);
         LOG("table patched");
     }
+    else LOG("mprotect failed");
+    LOG("javavm=%p", *(void**)(base + JAVA_VM));
 
     // 2) ถ้าเกมลงทะเบียนไปแล้ว ให้ลงทะเบียนทับ
     if (*(void**)(base + JAVA_VM))
     {
         JNIEnv* (*GetEnv)() = (JNIEnv* (*)())aml->GetSym(game, "_Z24NVThreadGetCurrentJNIEnvv");
         JNIEnv* env = GetEnv ? GetEnv() : nullptr;
-        if (!env) return;
+        if (!env) { LOG("no JNIEnv"); return; }
         jclass activity = env->FindClass("com/nvidia/devtech/NvEventQueueActivity");
         if (!activity) { env->ExceptionClear(); LOG("class not found"); return; }
         JNINativeMethod m = { "multiTouchEvent4", "(IIIIIIIIIILandroid/view/MotionEvent;)Z", (void*)MultiTouch4 };
