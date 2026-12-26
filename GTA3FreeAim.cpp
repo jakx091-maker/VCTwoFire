@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.6, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.7, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -34,8 +34,7 @@ static void* (*PlayerPed)() = nullptr;
 static void* (*PlayerCar)() = nullptr;
 static const unsigned char* userPause = nullptr;
 static const unsigned char* codePause = nullptr;
-static bool taken[FINGERS];            // นิ้วที่ม็อดดึงมาจากเกมแล้ว
-static int  startX[FINGERS], startY[FINGERS];
+static bool firing[FINGERS];          // นิ้วที่กดปุ่มยิงค้างอยู่
 
 // กำลังเดินเล่นอยู่ (ไม่ใช่เมนู หยุดเกม หรืออยู่บนรถ)
 static bool OnFoot()
@@ -44,11 +43,20 @@ static bool OnFoot()
     return !*userPause && !*codePause && PlayerPed() && !PlayerCar();
 }
 
-// บริเวณปุ่มของเกมฝั่งขวา ต้องให้เกมรับตามปกติ (จอ 1612x720)
-static bool OnButton(int x, int y)
+// ปุ่มยิงซ้ายบน: วงกลมกลาง (137,110) รัศมี 100 บนจอ 1612x720
+static bool OnFire(int x, int y)
 {
-    return x > 1420                                  // กล้อง กระโดด วิ่ง อาวุธ
-        || (x > 1130 && y > 500);                    // ขึ้นรถ และปุ่มหมอบ
+    return (x - 137) * (x - 137) + (y - 110) * (y - 110) <= 100 * 100;
+}
+
+// สั่งยิงเอง ถึงเกมจะไม่รับปุ่มยิงตอนมีนิ้วอื่นค้างอยู่
+DECL_HOOK(int, GetWeapon, void* pad)
+{
+    int original = GetWeapon(pad);
+    if (!OnFoot()) return original;
+    for (int i = 0; i < FINGERS; ++i)
+        if (firing[i]) return 255;
+    return original;
 }
 
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
@@ -62,7 +70,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
         {
             bool fireButton = x < 230 && y < 210; // ปุ่มยิงซ้ายบน: กดค้างแล้วลากเพื่อเล็งได้
             aimOn[id] = x > 500 || fireButton;
-            taken[id] = false; startX[id] = x; startY[id] = y;
+            firing[id] = OnFire(x, y);
             fx[id] = x; fy[id] = y;
         }
         else if (aimOn[id])
@@ -70,20 +78,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
             if (type == 3) { moveX += x - fx[id]; moveY += y - fy[id]; fx[id] = x; fy[id] = y; }
             if (type == 1 || type == 4) aimOn[id] = false;
         }
-        if (taken[id])
-        {
-            if (type == 1 || type == 4) taken[id] = false;
-            return; // เกมถูกสั่งปล่อยนิ้วนี้ไปแล้ว
-        }
-        // เมื่อลากจริง (ไม่ใช่แตะ) นอกปุ่ม ให้เกมปล่อยนิ้ว จะได้ไม่ขัดปุ่มยิง
-        int dx = x - startX[id], dy = y - startY[id];
-        if (type == 3 && aimOn[id] && startX[id] > 500 && !OnButton(startX[id], startY[id])
-            && dx * dx + dy * dy > 20 * 20 && OnFoot())
-        {
-            taken[id] = true;
-            TouchEvent(1, id, startX[id], startY[id]);
-            return;
-        }
+        if (type == 1 || type == 4) firing[id] = false;
     }
     TouchEvent(type, id, x, y);
 }
@@ -283,6 +278,8 @@ ON_MOD_LOAD()
     PlayerCar = (void* (*)())aml->GetSym(game, "_Z17FindPlayerVehiclev");
     userPause = (const unsigned char*)aml->GetSym(game, "_ZN6CTimer11m_UserPauseE");
     codePause = (const unsigned char*)aml->GetSym(game, "_ZN6CTimer11m_CodePauseE");
+    uintptr_t weaponKey = aml->GetSym(game, "_ZN4CPad9GetWeaponEv");
+    if (weaponKey) HOOK(GetWeapon, weaponKey);
     walkCamera    = (void*)aml->GetSym(game, "TheCamera");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
     if (GetPad && WalkUpDown && WalkLeftRight && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
