@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <math.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.1, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.2, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -18,11 +18,15 @@ struct Mouse { bool buttons[7]; float x, y; };
 
 static bool*  useMouseAim = nullptr;
 static Mouse* mouse = nullptr;
+struct Rect  { float x1, y1, x2, y2; };
+struct Color { unsigned char r, g, b, a; };
+static void (*DrawRect)(const Rect&, const Color&) = nullptr;
 static V3 (*CamFront)(void* camera) = nullptr;
 static float moveX = 0, moveY = 0;
 static bool  ready = false;
 
 static const int FINGERS = 10;
+static bool down[FINGERS]; // ใช้ทดสอบว่าเกมส่งการแตะมากี่นิ้ว
 static bool aimOn[FINGERS];
 static int  fx[FINGERS], fy[FINGERS];
 
@@ -31,6 +35,8 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
     // type: 1 = ปล่อย, 2 = กด, 3 = ลาก
     if (id >= 0 && id < FINGERS)
     {
+        if (type == 2) down[id] = true;
+        if (type == 1 || type == 4) down[id] = false;
         if (type == 2)
         {
             bool fireButton = x < 230 && y < 210; // ปุ่มยิงซ้ายบน: กดค้างแล้วลากเพื่อเล็งได้
@@ -40,7 +46,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
         else if (aimOn[id])
         {
             if (type == 3) { moveX += x - fx[id]; moveY += y - fy[id]; fx[id] = x; fy[id] = y; }
-            if (type == 1) aimOn[id] = false;
+            if (type == 1 || type == 4) aimOn[id] = false;
         }
     }
     TouchEvent(type, id, x, y);
@@ -97,6 +103,10 @@ DECL_HOOKv(HudDraw)
 {
     if (ready) *useMouseAim = true;
     HudDraw();
+    // ทดสอบ: สี่เหลี่ยมหนึ่งอันต่อหนึ่งนิ้วที่ม็อดรับได้
+    float tx = 600;
+    for (int i = 0; DrawRect && i < FINGERS; ++i)
+        if (down[i]) { DrawRect({ tx, 10, tx + 30, 40 }, { 0, 255, 0, 220 }); tx += 40; }
 }
 
 static const float SPEED = 0.03f; // ความเร็วเดินขณะยิง
@@ -119,7 +129,7 @@ DECL_HOOKv(PlayerControl, void* ped)
     if (!clump) return;
     int slot   = *(signed char*)(p + 0x4A0);
     int weapon = *(int*)(p + 0x364 + slot * 24);
-    if (weapon != 4 && weapon != 5) hold = 0;            // 4 = ลูกซอง, 5 = AK
+    if (weapon < 4 || weapon > 6) hold = 0;              // 4 = ลูกซอง, 5 = AK, 6 = M16
     else if (*(int*)(p + 0x22C) == 16) hold = 25;        // 16 = กำลังยิง
     else if (hold > 0) --hold;
     bool shooting = hold > 0;
@@ -190,6 +200,7 @@ ON_MOD_LOAD()
         if (aim && CamFront) HOOK(AimVector, aim);
         if (process && UsingMouseCam) HOOK(CamProcess, process);
     }
+    DrawRect = (void (*)(const Rect&, const Color&))aml->GetSym(game, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
     HOOK(HudDraw, hud);
 
     // เดินขณะยิง AK / ลูกซอง (ถ้าหาฟังก์ชันไม่เจอ free aim ยังใช้ได้ตามปกติ)
