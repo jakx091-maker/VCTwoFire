@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.3, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.4, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -315,6 +315,20 @@ DECL_HOOKv(PlayerControl, void* ped)
             }
         }
         walking = true;
+        // จดท่าที่ซ้อนกันตอนเดินยิงลูกซอง (และ AK ไว้เทียบ)
+        static int shot = 0;
+        if ((weapon == 4 || weapon == 5) && ++shot % 15 == 0)
+        {
+            char text[900]; int n = snprintf(text, sizeof(text), "walk weapon=%d state=%d group=%d |",
+                                             weapon, *(int*)(p + 0x22C), walkGroup);
+            for (int id = 0; id < 174 && n < 850; ++id)
+            {
+                void* a = GetAnim(clump, id);
+                if (a) n += snprintf(text + n, sizeof(text) - n, " %d:%.2f/%.1f", id,
+                                     *(float*)((char*)a + 0x18), *(float*)((char*)a + 0x1C));
+            }
+            Note("%s", text);
+        }
     }
     else if (walking)
     {
