@@ -1,8 +1,10 @@
 // ม็อดทดลอง free aim สำหรับ GTA III (libR1.so, 32 บิต)
 #include <mod/amlmod.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdarg.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 2.8, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.0, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -26,6 +28,23 @@ static float moveX = 0, moveY = 0;
 static bool  ready = false;
 
 static const int FINGERS = 10;
+
+// จดข้อมูลลงไฟล์เพื่อหาสาเหตุ
+static void Note(const char* fmt, ...)
+{
+    static int lines = 0;
+    if (lines >= 600) return;
+    FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/gta3aim_log.txt", "a");
+    if (!f) return;
+    ++lines;
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(f, fmt, args);
+    va_end(args);
+    fputc('\n', f);
+    fclose(f);
+}
+static int getWeaponCalls = 0, stickCalls = 0;
 static bool down[FINGERS]; // ใช้ทดสอบว่าเกมส่งการแตะมากี่นิ้ว
 static bool aimOn[FINGERS];
 static int  fx[FINGERS], fy[FINGERS];
@@ -53,6 +72,7 @@ static bool OnFire(int x, int y)
 DECL_HOOK(int, GetWeapon, void* pad)
 {
     int original = GetWeapon(pad);
+    ++getWeaponCalls;
     if (!OnFoot()) return original;
     for (int i = 0; i < FINGERS; ++i)
         if (firing[i]) return 255;
@@ -71,6 +91,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
             bool fireButton = x < 230 && y < 210; // ปุ่มยิงซ้ายบน: กดค้างแล้วลากเพื่อเล็งได้
             aimOn[id] = x > 500 || fireButton;
             firing[id] = OnFire(x, y);
+            Note("down id=%d x=%d y=%d fire=%d", id, x, y, (int)firing[id]);
             fx[id] = x; fy[id] = y;
         }
         else if (aimOn[id])
@@ -148,13 +169,19 @@ static int   walkGroup = -1; // กลุ่มท่าเดิน: 0 หน�
 static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
 
 // กดยิง AK / ลูกซอง / M16 อยู่หรือไม่
+// 2 = ปืนพก, 3 = Uzi, 4 = ลูกซอง, 5 = AK, 6 = M16, 9 = ปืนไฟ
+static bool IsGun(int weapon)
+{
+    return (weapon >= 2 && weapon <= 6) || weapon == 9;
+}
+
 static bool FireHeld()
 {
     if (!OnFoot()) return false;
     char* p = (char*)PlayerPed();
     int slot = *(signed char*)(p + 0x4A0);
     int weapon = *(int*)(p + 0x364 + slot * 24);
-    if (weapon < 4 || weapon > 6) return false;
+    if (!IsGun(weapon)) return false;
     for (int i = 0; i < FINGERS; ++i)
         if (firing[i]) return true;
     return false;
@@ -164,6 +191,7 @@ static bool FireHeld()
 // (ม็อดยังอ่านค่าจอยจริงผ่านฟังก์ชันเดิมเพื่อพาเดิน)
 DECL_HOOK(short, WalkUpDown, void* pad)
 {
+    ++stickCalls;
     return FireHeld() ? 0 : WalkUpDown(pad);
 }
 
@@ -175,6 +203,21 @@ DECL_HOOK(short, WalkLeftRight, void* pad)
 DECL_HOOKv(PlayerControl, void* ped)
 {
     PlayerControl(ped);
+
+    static int tick = 0;
+    bool anyFire = false;
+    for (int i = 0; i < FINGERS; ++i) anyFire = anyFire || firing[i];
+    if (anyFire && ++tick % 10 == 0)
+    {
+        char* c = (char*)ped;
+        int sl = *(signed char*)(c + 0x4A0);
+        void* pd = GetPad(0);
+        Note("held: fingers=%d%d%d%d foot=%d ok=%d weapon=%d state=%d stick=%d,%d speed=%.3f,%.3f calls=%d/%d",
+             down[0], down[1], down[2], down[3], (int)OnFoot(), (int)FireHeld(),
+             *(int*)(c + 0x364 + sl * 24), *(int*)(c + 0x22C), WalkUpDown(pd), WalkLeftRight(pd),
+             *(float*)(c + 0x7C), *(float*)(c + 0x80), getWeaponCalls, stickCalls);
+        getWeaponCalls = stickCalls = 0;
+    }
 
     char* p = (char*)ped;
     void* clump = *(void**)(p + 0x4C);
@@ -199,7 +242,7 @@ DECL_HOOKv(PlayerControl, void* ped)
 
     int slot   = *(signed char*)(p + 0x4A0);
     int weapon = *(int*)(p + 0x364 + slot * 24);
-    if (weapon < 4 || weapon > 6) hold = 0;              // 4 = ลูกซอง, 5 = AK, 6 = M16
+    if (!IsGun(weapon)) hold = 0;
     else if (*(int*)(p + 0x22C) == 16) hold = 25;        // 16 = กำลังยิง
     else if (hold > 0) --hold;
     bool shooting = hold > 0;
