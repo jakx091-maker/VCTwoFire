@@ -3,8 +3,11 @@
 #include <mod/amlmod.h>
 #include <stdint.h>
 #include <atomic>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
-MYMOD(net.custom.vccheatmenu, VCCheatMenu, 1.3, User)
+MYMOD(net.custom.vccheatmenu, VCCheatMenu, 1.4, User)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -70,10 +73,31 @@ static void (*PropOn)();
 static bool menuOpen = false;
 static int eatenFinger = -1;
 
+// ตำแหน่งปุ่ม CHEAT (สัดส่วนของจอ) ลากย้ายได้และจำไว้ในไฟล์
+static float btnX = 0.44f, btnY = 0.02f;
+static char savePath[300];
+
+static void SavePos()
+{
+    FILE* f = fopen(savePath, "w");
+    if (!f) return;
+    fprintf(f, "%f %f\n", btnX, btnY);
+    fclose(f);
+}
+
+static void LoadPos()
+{
+    FILE* f = fopen(savePath, "r");
+    if (!f) return;
+    float x, y;
+    if (fscanf(f, "%f %f", &x, &y) == 2 && x >= 0 && x <= 0.88f && y >= 0 && y <= 0.90f) { btnX = x; btnY = y; }
+    fclose(f);
+}
+
 static Rect OpenButton()
 {
     float w = ScreenW(), h = ScreenH();
-    return { w * 0.44f, h * 0.02f, w * 0.56f, h * 0.10f };
+    return { w * btnX, h * btnY, w * (btnX + 0.12f), h * (btnY + 0.09f) };
 }
 
 static Rect TabButton()
@@ -95,18 +119,46 @@ static bool Inside(const Rect& r, int x, int y)
     return x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2;
 }
 
+// สีฟ้าไล่ชมพู แบบปุ่มในเกม
+static Color Blend(float t, unsigned char alpha)
+{
+    return { (unsigned char)(90 + 140 * t), (unsigned char)(185 - 55 * t),
+             (unsigned char)(230 - 15 * t), alpha };
+}
+
+// วาดแคปซูลปลายมน ด้วยแถบสี่เหลี่ยมซ้อนกัน
+static void Capsule(const Rect& r, bool gradient, unsigned char alpha)
+{
+    const int N = 16;
+    float h = (r.y2 - r.y1) / N, radius = (r.y2 - r.y1) * 0.5f;
+    for (int i = 0; i < N; ++i)
+    {
+        float dy = fabsf((i + 0.5f) * h - radius);
+        float cut = radius - sqrtf(radius * radius - dy * dy);
+        Rect line = { r.x1 + cut, r.y1 + i * h, r.x2 - cut, r.y1 + (i + 1) * h };
+        Color dark = { 18, 18, 30, alpha };
+        Color c = gradient ? Blend((i + 0.5f) / N, alpha) : dark;
+        DrawRect(line, c);
+    }
+}
+
 static void Button(const Rect& r, const char* text)
 {
-    Color back = {0, 0, 0, 180}, white = {255, 255, 255, 255};
-    DrawRect(r, back);
+    float s = ScreenH() / 448.0f, edge = 2.0f * s;
+    Capsule(r, true, 230);
+    Rect in = { r.x1 + edge, r.y1 + edge, r.x2 - edge, r.y2 - edge };
+    Capsule(in, false, 215);
     uint16_t wide[32]; int n = 0;
     for (; text[n] && n < 31; ++n) wide[n] = text[n];
     wide[n] = 0;
-    float s = ScreenH() / 448.0f;
     BackgroundOff(); PropOn(); SetStyle(1);
-    SetScale(0.45f * s, 0.8f * s);
-    SetColor(white);
-    Print(r.x1 + 8 * s, r.y1 + (r.y2 - r.y1) * 0.2f, wide);
+    float room = (r.x2 - r.x1) * 0.82f;
+    float sx = 0.45f * s, width = n * 13.0f * sx; // ประมาณความกว้างข้อความ
+    if (width > room) { sx *= room / width; width = room; }
+    SetScale(sx, 0.8f * s);
+    Color ink = Blend(0.3f, 255);
+    SetColor(ink);
+    Print((r.x1 + r.x2 - width) * 0.5f, r.y1 + (r.y2 - r.y1) * 0.22f, wide);
 }
 
 DECL_HOOKv(HudDraw)
@@ -137,12 +189,32 @@ DECL_HOOKv(GameProcess)
     else if (job >= 0) Run(job);
 }
 
+static int dragFinger = -1, pressX, pressY;
+static float grabX, grabY;
+static bool dragged = false;
+
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
+    if (id == dragFinger && type != 2)
+    {
+        int slop = ScreenW() / 60; // ขยับเกินนี้ถือว่าลากย้าย
+        if (type == 3 && (dragged || abs(x - pressX) > slop || abs(y - pressY) > slop))
+        {
+            dragged = true;
+            btnX = fminf(fmaxf((x - grabX) / ScreenW(), 0.0f), 0.88f);
+            btnY = fminf(fmaxf((y - grabY) / ScreenH(), 0.0f), 0.90f);
+        }
+        if (type == 1 || type == 4)
+        {
+            dragFinger = -1;
+            if (dragged) SavePos();
+            else if (type == 1) menuOpen = !menuOpen;
+        }
+        return;
+    }
     // type: 1 = ปล่อย, 2 = กด, 3 = ลาก, 4 = ยกเลิก
     if (type == 2)
     {
-        if (Inside(OpenButton(), x, y)) { menuOpen = !menuOpen; eatenFinger = id; return; }
         if (menuOpen && Inside(TabButton(), x, y)) { gunPage = !gunPage; eatenFinger = id; return; }
         if (menuOpen)
             for (int i = 0; i < (gunPage ? GUNS : COUNT); ++i)
@@ -151,6 +223,13 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
                     pending = gunPage ? 100 + i : i;
                     eatenFinger = id; return;
                 }
+        if (Inside(OpenButton(), x, y))
+        {
+            Rect r = OpenButton();
+            dragFinger = id; dragged = false;
+            pressX = x; pressY = y; grabX = x - r.x1; grabY = y - r.y1;
+            return;
+        }
     }
     else if (id == eatenFinger) // ไม่ส่งนิ้วที่กดเมนูให้เกม
     {
@@ -181,6 +260,8 @@ ON_MOD_LOAD()
     SYM(SetWeapon, "_ZN4CPed16SetCurrentWeaponE11eWeaponType")
     for (int i = 0; i < COUNT; ++i) cheats[i].fn = aml->GetSym(game, cheats[i].symbol);
 
+    snprintf(savePath, sizeof(savePath), "%s/vccheatmenu.ini", aml->GetConfigPath());
+    LoadPos();
     uintptr_t hud = aml->GetSym(game, "_ZN4CHud4DrawEv");
     uintptr_t touch = aml->GetSym(game, "_Z14AND_TouchEventiiii");
     uintptr_t process = aml->GetSym(game, "_ZN5CGame7ProcessEv");
