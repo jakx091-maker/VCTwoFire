@@ -66,7 +66,7 @@ static void (*SetStyle)(short);
 static void (*BackgroundOff)();
 static void (*PropOn)();
 
-static bool open = false;
+static bool menuOpen = false;
 static int eatenFinger = -1;
 
 static Rect OpenButton()
@@ -111,8 +111,8 @@ static void Button(const Rect& r, const char* text)
 DECL_HOOKv(HudDraw)
 {
     HudDraw();
-    Button(OpenButton(), open ? "CLOSE" : "CHEAT");
-    if (!open) return;
+    Button(OpenButton(), menuOpen ? "CLOSE" : "CHEAT");
+    if (!menuOpen) return;
     Button(TabButton(), gunPage ? "CHEATS" : "GUNS");
     for (int i = 0; i < (gunPage ? GUNS : COUNT); ++i)
         Button(Item(i), gunPage ? guns[i].label : cheats[i].label);
@@ -130,9 +130,9 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
     // type: 1 = ปล่อย, 2 = กด, 3 = ลาก, 4 = ยกเลิก
     if (type == 2)
     {
-        if (Inside(OpenButton(), x, y)) { open = !open; eatenFinger = id; return; }
-        if (open && Inside(TabButton(), x, y)) { gunPage = !gunPage; eatenFinger = id; return; }
-        if (open)
+        if (Inside(OpenButton(), x, y)) { menuOpen = !menuOpen; eatenFinger = id; return; }
+        if (menuOpen && Inside(TabButton(), x, y)) { gunPage = !gunPage; eatenFinger = id; return; }
+        if (menuOpen)
             for (int i = 0; i < (gunPage ? GUNS : COUNT); ++i)
                 if (Inside(Item(i), x, y))
                 {
