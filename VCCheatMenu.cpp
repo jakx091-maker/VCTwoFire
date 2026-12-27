@@ -2,8 +2,9 @@
 // แตะปุ่ม CHEAT ด้านบนจอ แล้วเลือกสูตร
 #include <mod/amlmod.h>
 #include <stdint.h>
+#include <atomic>
 
-MYMOD(net.custom.vccheatmenu, VCCheatMenu, 1.2, User)
+MYMOD(net.custom.vccheatmenu, VCCheatMenu, 1.3, User)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -125,6 +126,17 @@ static void Run(int i)
     else        ((void(*)())cheats[i].fn)();
 }
 
+// การแตะจอแค่จดคำสั่งไว้ แล้วให้เกมทำในรอบของมันเอง (กันเด้ง)
+static std::atomic<int> pending(-1); // 0.. = สูตร, 100.. = ปืน
+
+DECL_HOOKv(GameProcess)
+{
+    GameProcess();
+    int job = pending.exchange(-1);
+    if (job >= 100) GiveGun(guns[job - 100]);
+    else if (job >= 0) Run(job);
+}
+
 DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
 {
     // type: 1 = ปล่อย, 2 = กด, 3 = ลาก, 4 = ยกเลิก
@@ -136,7 +148,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
             for (int i = 0; i < (gunPage ? GUNS : COUNT); ++i)
                 if (Inside(Item(i), x, y))
                 {
-                    if (gunPage) GiveGun(guns[i]); else Run(i);
+                    pending = gunPage ? 100 + i : i;
                     eatenFinger = id; return;
                 }
     }
@@ -171,7 +183,9 @@ ON_MOD_LOAD()
 
     uintptr_t hud = aml->GetSym(game, "_ZN4CHud4DrawEv");
     uintptr_t touch = aml->GetSym(game, "_Z14AND_TouchEventiiii");
-    if (!hud || !touch) return;
+    uintptr_t process = aml->GetSym(game, "_ZN5CGame7ProcessEv");
+    if (!hud || !touch || !process) return;
+    HOOK(GameProcess, process);
     HOOK(HudDraw, hud);
     HOOK(TouchEvent, touch);
     aml->ShowToast(true, "CheatMenu โหลดแล้ว");
