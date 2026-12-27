@@ -3,7 +3,7 @@
 #include <mod/amlmod.h>
 #include <stdint.h>
 
-MYMOD(net.custom.vccheatmenu, VCCheatMenu, 1.1, User)
+MYMOD(net.custom.vccheatmenu, VCCheatMenu, 1.2, User)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -61,7 +61,7 @@ static int (*ScreenH)();
 static void (*DrawRect)(const Rect&, const Color&);
 static void (*Print)(float, float, uint16_t*);
 static void (*SetScale)(float, float);
-static void (*SetColor)(Color);
+static void (*SetColor)(const Color&); // เกมรับเป็นตำแหน่งของค่าสี
 static void (*SetStyle)(short);
 static void (*BackgroundOff)();
 static void (*PropOn)();
