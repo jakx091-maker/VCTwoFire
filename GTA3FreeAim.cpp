@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.0, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.2, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -62,10 +62,13 @@ static bool OnFoot()
     return !*userPause && !*codePause && PlayerPed() && !PlayerCar();
 }
 
-// ปุ่มยิงซ้ายบน: วงกลมกลาง (137,110) รัศมี 100 บนจอ 1612x720
+// ตำแหน่งปุ่มยิง เริ่มที่ซ้ายบน แล้วม็อดจำใหม่จากตำแหน่งที่กดแล้วเกมยิง
+static int fireX = 137, fireY = 110;
+static int newId = -1, newX = 0, newY = 0, newAge = 0; // นิ้วที่เพิ่งกด
+
 static bool OnFire(int x, int y)
 {
-    return (x - 137) * (x - 137) + (y - 110) * (y - 110) <= 100 * 100;
+    return (x - fireX) * (x - fireX) + (y - fireY) * (y - fireY) <= 100 * 100;
 }
 
 // สั่งยิงเอง ถึงเกมจะไม่รับปุ่มยิงตอนมีนิ้วอื่นค้างอยู่
@@ -74,6 +77,19 @@ DECL_HOOK(int, GetWeapon, void* pad)
     int original = GetWeapon(pad);
     ++getWeaponCalls;
     if (!OnFoot()) return original;
+
+    // เกมเพิ่งเริ่มยิงหลังมีนิ้วกดใหม่ = ตรงนั้นคือปุ่มยิง
+    static int previous = 0;
+    if (original && !previous && newId >= 0 && newAge < 10 && down[newId])
+    {
+        fireX = newX; fireY = newY;
+        firing[newId] = true;
+        aimOn[newId] = true; // ลากนิ้วนี้เพื่อเล็งได้
+        Note("fire button learned %d,%d", fireX, fireY);
+        newId = -1;
+    }
+    previous = original;
+    ++newAge;
     for (int i = 0; i < FINGERS; ++i)
         if (firing[i]) return 255;
     return original;
@@ -88,10 +104,14 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
         if (type == 1 || type == 4) down[id] = false;
         if (type == 2)
         {
-            bool fireButton = x < 230 && y < 210; // ปุ่มยิงซ้ายบน: กดค้างแล้วลากเพื่อเล็งได้
-            aimOn[id] = x > 500 || fireButton;
+            aimOn[id] = x > 500 || OnFire(x, y); // ฝั่งขวา หรือปุ่มยิง: ลากเพื่อเล็ง
+            newId = id; newX = x; newY = y; newAge = 0;
             firing[id] = OnFire(x, y);
             Note("down id=%d x=%d y=%d fire=%d", id, x, y, (int)firing[id]);
+            fx[id] = x; fy[id] = y;
+        }
+        else if (!aimOn[id])
+        {
             fx[id] = x; fy[id] = y;
         }
         else if (aimOn[id])
@@ -269,16 +289,16 @@ DECL_HOOKv(PlayerControl, void* ped)
         else if (ud < 0) group = 19;
 
         void* walk = GetAnim(clump, 0);
-        if (!walking || group != walkGroup || !walk)
+        // สลับท่าได้ไม่ถี่กว่าทุก 12 เฟรม กันจอยแกว่งแล้วสลับรัว
+        static int sinceSwitch = 0;
+        ++sinceSwitch;
+        if (!walking || !walk || (group != walkGroup && sinceSwitch > 12))
         {
-            // ต้องเอาท่าเดินเดิมออกแล้วเพิ่มใหม่ เพราะทุกทิศใช้หมายเลขท่าเดียวกัน
-            if (walk)
-            {
-                *(float*)((char*)walk + 0x18) = 0;
-                *(float*)((char*)walk + 0x1C) = -8.0f;
-            }
+            // BlendAnim ทำให้เกมตั้งท่าเก่าทุกท่าให้ "ลบเมื่อจางหมด" จึงไม่สะสมจนค้าง
+            BlendAnim(clump, 0, 3, 8.0f);
             walk = AddAnim(clump, group, 0);
             walkGroup = group;
+            sinceSwitch = 0;
         }
         if (walk)
         {
