@@ -4,7 +4,7 @@
 #include <math.h>
 #include <stdint.h>
 
-MYMOD(net.custom.vcragdoll, VCRagdoll, 1.1, User)
+MYMOD(net.custom.vcragdoll, VCRagdoll, 1.2, User)
 
 // ปรับความแรง: POWER = ไปด้านข้าง, LIFT = ลอยขึ้น
 static const float POWER = 1.0f;
@@ -15,7 +15,7 @@ static void* (*FindPed)();
 
 static float* Pos(void* entity) { return (float*)((char*)entity + 0x34); }
 
-// รถชน: เกมใช้ฟังก์ชันนี้ ยกตัวให้พ้นพื้น แล้วดันต่อเนื่องสองสามเฟรม
+// รถชน: ตอนชนแค่จดไว้ แล้วค่อยดันในรอบถัดไปของเกม
 static void* flying = nullptr;
 static float flyX, flyY;
 static int flyFrames = 0;
@@ -28,9 +28,7 @@ DECL_HOOKv(KillPedWithCar, void* ped, void* car, float impulse)
     float x = Pos(ped)[0] - Pos(car)[0], y = Pos(ped)[1] - Pos(car)[1];
     float len = sqrtf(x * x + y * y);
     if (len > 0.01f) { x /= len; y /= len; }
-    Pos(ped)[2] += 0.5f; // พ้นพื้นก่อน ไม่งั้นแรงถูกล้างทิ้ง
-    flying = ped; flyX = x; flyY = y; flyFrames = 4;
-    aml->ShowToast(false, "ragdoll: ชนแรง %.1f", impulse);
+    flying = ped; flyX = x; flyY = y; flyFrames = 3;
 }
 
 DECL_HOOKv(GameProcess)
