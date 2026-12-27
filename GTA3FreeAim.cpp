@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.2, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.3, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -84,7 +84,6 @@ DECL_HOOK(int, GetWeapon, void* pad)
     {
         fireX = newX; fireY = newY;
         firing[newId] = true;
-        aimOn[newId] = true; // ลากนิ้วนี้เพื่อเล็งได้
         Note("fire button learned %d,%d", fireX, fireY);
         newId = -1;
     }
@@ -104,7 +103,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
         if (type == 1 || type == 4) down[id] = false;
         if (type == 2)
         {
-            aimOn[id] = x > 500 || OnFire(x, y); // ฝั่งขวา หรือปุ่มยิง: ลากเพื่อเล็ง
+            aimOn[id] = x > 806; // ลากเล็งได้เฉพาะครึ่งจอด้านขวา (จอกว้าง 1612)
             newId = id; newX = x; newY = y; newAge = 0;
             firing[id] = OnFire(x, y);
             Note("down id=%d x=%d y=%d fire=%d", id, x, y, (int)firing[id]);
