@@ -10,7 +10,7 @@ jobs:
           cp -r aml/mod ./mod
           for m in GTA3Touch VCTwoFire VCCrouch GTA3FreeAim GTA3Duck; do
             $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++ -shared -fPIC -mthumb -O2 -std=c++17 -static-libstdc++ -I. $m.cpp -llog -o lib$m.so
-          done
+          done $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++ -shared -fPIC -mthumb -O2 -std=c++17 -static-libstdc++ GTA3Loader.cpp -llog -ldl -o libAMM.so
           mv libGTA3Duck.so libGTA3Crouch.so
       - uses: actions/upload-artifact@v4
         with:
