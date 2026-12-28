@@ -8,8 +8,14 @@ jobs:
       - run: |
           git clone --depth 1 https://github.com/RusJJ/AndroidModLoader aml
           cp -r aml/mod ./mod
-          $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++ -shared -fPIC -mthumb -O2 -std=c++17 -static-libstdc++ -I. GTA3CheatMenu.cpp -llog -o libGTA3CheatMenu.so
+          CXX=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++
+          FLAGS="-shared -fPIC -mthumb -O2 -std=c++17 -static-libstdc++"
+          for m in VCCheatMenu VCTwoFire VCCrouch GTA3FreeAim GTA3Duck; do
+            if [ -f $m.cpp ]; then $CXX $FLAGS -I. $m.cpp -llog -o lib$m.so; fi
+          done
+          if [ -f libGTA3Duck.so ]; then mv libGTA3Duck.so libGTA3Crouch.so; fi
+          if [ -f GTA3Loader.cpp ]; then $CXX $FLAGS GTA3Loader.cpp -llog -ldl -o libAMM.so; fi
       - uses: actions/upload-artifact@v4
         with:
           name: mods
-          path: "libGTA3CheatMenu.so"
+          path: "*.so"
