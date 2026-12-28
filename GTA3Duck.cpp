@@ -1,8 +1,9 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 #include <chrono>
+#include <stdio.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.4, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.5, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -172,6 +173,18 @@ static long long NowMs()
 }
 
 // แตะจอย (ซ้ายล่าง) สั้นๆ แล้วแตะซ้ำ = หมอบ/ลุก
+// จดการแตะจอย เพื่อหาสาเหตุถ้ายังไม่หมอบ
+static void TapLog(const char* what, int x, int y, long long ms)
+{
+    static int lines = 0;
+    if (lines >= 100) return;
+    FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/gta3duck_log.txt", "a");
+    if (!f) return;
+    ++lines;
+    fprintf(f, "%s x=%d y=%d ms=%lld duck=%d car=%d\n", what, x, y, ms, (int)wantDuck, (int)inVehicle);
+    fclose(f);
+}
+
 static void CheckDoubleTap(int type, int id, int x, int y)
 {
     static int joy = -1, downX = 0, downY = 0;
@@ -179,13 +192,16 @@ static void CheckDoubleTap(int type, int id, int x, int y)
     if (type == 2 && joy == -1 && x < 650 && y > 380)
     {
         joy = id; downX = x; downY = y; downAt = NowMs();
-        if (!inVehicle && lastTap && downAt - lastTap < 350) { wantDuck = !wantDuck; lastTap = 0; downAt = 0; }
+        long long gap = lastTap ? downAt - lastTap : -1;
+        if (!inVehicle && lastTap && gap < 500) { wantDuck = !wantDuck; lastTap = 0; downAt = 0; }
+        TapLog("down", x, y, gap);
     }
     else if (id == joy && (type == 1 || type == 4))
     {
         long long now = NowMs();
         // กดสั้นและแทบไม่ลากเท่านั้น การดันจอยเดินตามปกติจึงไม่นับ
-        bool quick = downAt && now - downAt < 250 && (x - downX) * (x - downX) + (y - downY) * (y - downY) < 40 * 40;
+        bool quick = downAt && now - downAt < 350 && (x - downX) * (x - downX) + (y - downY) * (y - downY) < 90 * 90;
+        TapLog(quick ? "tap" : "hold", x - downX, y - downY, downAt ? now - downAt : -1);
         lastTap = quick ? now : 0;
         joy = -1;
     }
