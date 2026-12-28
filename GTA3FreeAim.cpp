@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.8, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.9, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -324,7 +324,7 @@ DECL_HOOKv(PlayerControl, void* ped)
         // ใช้ SetCurrentTime ของเกม เพื่อให้คีย์เฟรมขยับตามด้วย
         if (weapon == 4 && walk && timeStep && SetAnimTime)
         {
-            float length = 1.2f; // ทุกทิศยาวเท่าท่าเดินหน้า
+            float length = (walkGroup == 20 || walkGroup == 21) ? 1.0f : 1.2f; // ความยาวหนึ่งรอบ
             legTime = fmodf(legTime + *timeStep / 50.0f * STEP_RATE, length);
             SetAnimTime(walk, legTime);
         }
