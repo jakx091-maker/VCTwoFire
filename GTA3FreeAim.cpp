@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.4, You)
+MYMOD(net.example.gta3freeaim, GTA3FreeAim, 3.7, You)
 
 // ปรับความไว ถ้าเล็งกลับทิศให้ใส่เครื่องหมายลบ / เอาลบออก
 static const float SENS_X = 1.0f;
@@ -45,6 +45,8 @@ static void Note(const char* fmt, ...)
     fclose(f);
 }
 static int getWeaponCalls = 0, stickCalls = 0;
+static const float* timeStep = nullptr; // 1.0 = 1/50 วินาที
+static float legTime = 0;
 static bool down[FINGERS]; // ใช้ทดสอบว่าเกมส่งการแตะมากี่นิ้ว
 static bool aimOn[FINGERS];
 static int  fx[FINGERS], fy[FINGERS];
@@ -176,13 +178,16 @@ DECL_HOOKv(HudDraw)
     HudDraw();
 }
 
-static const float SPEED = 0.03f; // ความเร็วเดินขณะยิง
+static const float SPEED = 0.025f;
+// ความถี่ก้าวของลูกซอง: น้อยลง = ก้าวช้าลง
+static const float STEP_RATE = 0.65f; // ความเร็วเดินขณะยิง
 
 static void* (*GetPad)(int) = nullptr;
 static void* (*GetAnim)(void* clump, unsigned int anim) = nullptr;
 static void* (*BlendAnim)(void* clump, int group, int anim, float delta) = nullptr;
 static void* walkCamera = nullptr;
 static bool  walking = false;
+static void  (*SetAnimTime)(void* anim, float seconds) = nullptr;
 static void* (*AddAnim)(void* clump, int group, int anim) = nullptr;
 static int   walkGroup = -1; // กลุ่มท่าเดิน: 0 หน้า, 19 ถอยหลัง, 20 ซ้าย, 21 ขวา
 static int   hold = 0; // กันท่าวิ่งแทรกระหว่างจังหวะยิงแต่ละนัด
@@ -315,19 +320,13 @@ DECL_HOOKv(PlayerControl, void* ped)
             }
         }
         walking = true;
-        // จดท่าที่ซ้อนกันตอนเดินยิงลูกซอง (และ AK ไว้เทียบ)
-        static int shot = 0;
-        if ((weapon == 4 || weapon == 5) && ++shot % 15 == 0)
+        // ลูกซอง: ท่าเดินค้างอยู่เฟรมเดิม จึงเดินเวลาของท่าเอง
+        // ใช้ SetCurrentTime ของเกม เพื่อให้คีย์เฟรมขยับตามด้วย
+        if (weapon == 4 && walk && timeStep && SetAnimTime)
         {
-            char text[900]; int n = snprintf(text, sizeof(text), "walk weapon=%d state=%d group=%d |",
-                                             weapon, *(int*)(p + 0x22C), walkGroup);
-            for (int id = 0; id < 174 && n < 850; ++id)
-            {
-                void* a = GetAnim(clump, id);
-                if (a) n += snprintf(text + n, sizeof(text) - n, " %d:%.2f/%.1f", id,
-                                     *(float*)((char*)a + 0x18), *(float*)((char*)a + 0x1C));
-            }
-            Note("%s", text);
+            float length = (walkGroup == 20 || walkGroup == 21) ? 0.72f : 1.0f;
+            legTime = fmodf(legTime + *timeStep / 50.0f * STEP_RATE, length);
+            SetAnimTime(walk, legTime);
         }
     }
     else if (walking)
@@ -379,6 +378,8 @@ ON_MOD_LOAD()
     codePause = (const unsigned char*)aml->GetSym(game, "_ZN6CTimer11m_CodePauseE");
     uintptr_t weaponKey = aml->GetSym(game, "_ZN4CPad9GetWeaponEv");
     if (weaponKey) HOOK(GetWeapon, weaponKey);
+    timeStep = (const float*)aml->GetSym(game, "_ZN6CTimer12ms_fTimeStepE");
+    SetAnimTime = (void (*)(void*, float))aml->GetSym(game, "_ZN21CAnimBlendAssociation14SetCurrentTimeEf");
     walkCamera    = (void*)aml->GetSym(game, "TheCamera");
     uintptr_t control = aml->GetSym(game, "_ZN10CPlayerPed14ProcessControlEv");
     if (GetPad && udKey && lrKey && CamFront && GetAnim && BlendAnim && walkCamera && control && AddAnim)
