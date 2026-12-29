@@ -10,7 +10,7 @@ jobs:
           cp -r aml/mod ./mod
           CXX=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++
           FLAGS="-shared -fPIC -mthumb -O2 -std=c++17 -static-libstdc++"
-          for m in VCCheatMenu VCTwoFire VCCrouch GTA3FreeAim GTA3Duck; do
+          for m in VCCheatMenu VCTwoFire VCCrouch GTA3FreeAim GTA3AimWalk GTA3Duck; do
             if [ -f $m.cpp ]; then $CXX $FLAGS -I. $m.cpp -llog -o lib$m.so; fi
           done
           if [ -f libGTA3Duck.so ]; then mv libGTA3Duck.so libGTA3Crouch.so; fi
