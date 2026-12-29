@@ -1,9 +1,8 @@
 // ปุ่มหมอบสำหรับ GTA III (libR1.so)
 #include <mod/amlmod.h>
 #include <chrono>
-#include <stdio.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.5, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.6, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -173,18 +172,6 @@ static long long NowMs()
 }
 
 // แตะจอย (ซ้ายล่าง) สั้นๆ แล้วแตะซ้ำ = หมอบ/ลุก
-// จดการแตะจอย เพื่อหาสาเหตุถ้ายังไม่หมอบ
-static void TapLog(const char* what, int x, int y, long long ms)
-{
-    static int lines = 0;
-    if (lines >= 100) return;
-    FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/gta3duck_log.txt", "a");
-    if (!f) return;
-    ++lines;
-    fprintf(f, "%s x=%d y=%d ms=%lld duck=%d car=%d\n", what, x, y, ms, (int)wantDuck, (int)inVehicle);
-    fclose(f);
-}
-
 static void CheckDoubleTap(int type, int id, int x, int y)
 {
     static int joy = -1, downX = 0, downY = 0;
@@ -194,14 +181,12 @@ static void CheckDoubleTap(int type, int id, int x, int y)
         joy = id; downX = x; downY = y; downAt = NowMs();
         long long gap = lastTap ? downAt - lastTap : -1;
         if (!inVehicle && lastTap && gap < 500) { wantDuck = !wantDuck; lastTap = 0; downAt = 0; }
-        TapLog("down", x, y, gap);
     }
     else if (id == joy && (type == 1 || type == 4))
     {
         long long now = NowMs();
         // กดสั้นและแทบไม่ลากเท่านั้น การดันจอยเดินตามปกติจึงไม่นับ
         bool quick = downAt && now - downAt < 350 && (x - downX) * (x - downX) + (y - downY) * (y - downY) < 90 * 90;
-        TapLog(quick ? "tap" : "hold", x - downX, y - downY, downAt ? now - downAt : -1);
         lastTap = quick ? now : 0;
         joy = -1;
     }
@@ -251,7 +236,9 @@ DECL_HOOKv(HudDraw)
     void* ped = FindPlayerPed();
     // TheCamera + 0x70 = จอกว้างแบบภาพยนตร์ (ฉากบทสนทนาในเกม)
     bool cutscene = *cutsceneRunning || theCamera[0x70];
-    inVehicle = cutscene || (ped && FindPlayerVehicle() != nullptr);
+    // ped + 0x2C8 = เลือด (อ่านจาก libR1.so) หมดเลือดแล้วห้ามหมอบ
+    bool dead = ped && *(float*)((char*)ped + 0x2C8) <= 0.0f;
+    inVehicle = cutscene || dead || (ped && FindPlayerVehicle() != nullptr);
     if (inVehicle) wantDuck = false; // ขึ้นรถแล้วเลิกหมอบ
     if (wantDuck && !wasDuck && ped)
     {
