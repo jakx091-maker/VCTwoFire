@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <chrono>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.6, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.7, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -11,7 +11,7 @@ struct Run   { unsigned char x, y, w, h, r, g, b, a; };
 // ตำแหน่งปุ่ม (พิกเซล)
 static const Rect BTN = { 1270, 520, 1380, 630 };
 // พื้นที่ปุ่มกระโดดของเกม (ไม่รับการแตะตอนหมอบ)
-static const Rect JUMP = { 1470, 330, 1590, 446 };
+static const Rect JUMP = { 1430, 310, 1612, 660 }; // ปุ่มกระโดดและวิ่งฝั่งขวาล่าง
 
 static const Run DUCK_ICON[] = {
 {15,0,1,1,40,34,34,45},{16,0,1,1,40,34,34,135},{17,0,2,1,40,34,34,180},{19,0,4,2,40,34,34,225},{23,0,2,1,40,34,34,180},
@@ -249,19 +249,30 @@ DECL_HOOKv(HudDraw)
     {
         *(unsigned int*)((char*)ped + 0x15C) &= ~0x10u;
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
-        void* duck = GetAnim(Clump(ped), 163);
-        if (duck) *(float*)((char*)duck + 0x1C) = -3.0f;
-        void* low = GetAnim(Clump(ped), 164);
-        if (low) *(float*)((char*)low + 0x1C) = -3.0f;
-        // ลบท่ายืนถืออาวุธที่ปิดไว้ เกมจะใส่กลับเองถ้าอาวุธต้องใช้
-        void* armed = GetAnim(Clump(ped), 10);
-        if (armed) *(float*)((char*)armed + 0x1C) = -4.0f;
-        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 3.0f); // 3 = ท่ายืน
+        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 4.0f); // 3 = ท่ายืน
     }
     wasDuck = wantDuck;
-    if (!wantDuck) sit = 0;
-    else if (sit < 1) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
-    if (ped) KeepDuckPose(ped);
+
+    // sit ไล่ขึ้นตอนย่อ และไล่ลงตอนลุก จึงมีท่าเคลื่อนไหวทั้งสองทาง
+    float before = sit;
+    if (inVehicle) sit = 0;
+    else if (wantDuck) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
+    else if (sit > 0) { sit -= SIT_SPEED; if (sit < 0) sit = 0; }
+
+    if (ped && Clump(ped))
+    {
+        if (wantDuck) KeepDuckPose(ped);
+        else if (before > 0) // กำลังลุก หรือเพิ่งลุกเสร็จ
+        {
+            SetWeight(GetAnim(Clump(ped), 163), 1.0f);
+            SetWeight(GetAnim(Clump(ped), 164), 0.0f);
+            if (sit == 0)
+            {
+                void* armed = GetAnim(Clump(ped), 10);
+                if (armed) *(float*)((char*)armed + 0x1C) = -4.0f;
+            }
+        }
+    }
     if (inVehicle || !SHOW_BUTTON) return; // อยู่บนรถ หรือปิดปุ่มไว้
     const float cell = (BTN.x2 - BTN.x1) / 42;
     for (const Run& n : DUCK_ICON)
