@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.9, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 5.0, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -134,7 +134,7 @@ static bool wantDuck = false, wasDuck = false;
 static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 
 // เวลาที่ใช้ย่อตัวหรือลุก (มิลลิวินาที) มากขึ้น = ช้าลง
-static const float SIT_MS = 800.0f;
+static const float SIT_MS = 350.0f;
 static float sit = 0; // 0 = ยืน, 1 = นั่งสุด
 
 static void SetWeight(void* anim, float amount)
@@ -176,7 +176,7 @@ static const bool SHOW_BUTTON = false; // เปลี่ยนเป็น true
 static void Note(const char* fmt, ...)
 {
     static int lines = 0;
-    if (lines >= 500) return;
+    if (lines >= 0) return; // ปิดการจดข้อมูลแล้ว
     FILE* f = fopen("/storage/emulated/0/Android/data/com.rockstar.gta3/files/gta3duck_log.txt", "a");
     if (!f) return;
     ++lines;
