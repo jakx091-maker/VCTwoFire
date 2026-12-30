@@ -2,7 +2,7 @@
 #include <mod/amlmod.h>
 #include <chrono>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 4.7, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 4.8, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -11,7 +11,12 @@ struct Run   { unsigned char x, y, w, h, r, g, b, a; };
 // ตำแหน่งปุ่ม (พิกเซล)
 static const Rect BTN = { 1270, 520, 1380, 630 };
 // พื้นที่ปุ่มกระโดดของเกม (ไม่รับการแตะตอนหมอบ)
-static const Rect JUMP = { 1430, 310, 1612, 660 }; // ปุ่มกระโดดและวิ่งฝั่งขวาล่าง
+// ปิดเฉพาะวงปุ่มกระโดดและปุ่มวิ่ง (จอ 1612x720)
+static bool OnJumpOrSprint(int x, int y)
+{
+    int jx = x - 1530, jy = y - 388, rx = x - 1515, ry = y - 570;
+    return jx * jx + jy * jy <= 62 * 62 || rx * rx + ry * ry <= 75 * 75;
+}
 
 static const Run DUCK_ICON[] = {
 {15,0,1,1,40,34,34,45},{16,0,1,1,40,34,34,135},{17,0,2,1,40,34,34,180},{19,0,4,2,40,34,34,225},{23,0,2,1,40,34,34,180},
@@ -126,8 +131,8 @@ static bool wantDuck = false, wasDuck = false;
 
 static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 
-// ความเร็วย่อตัว: น้อยลง = ช้าลง (0.06 ≈ ครึ่งวินาทีที่ 30 เฟรม/วินาที)
-static const float SIT_SPEED = 0.06f;
+// เวลาที่ใช้ย่อตัวหรือลุก (มิลลิวินาที) มากขึ้น = ช้าลง
+static const float SIT_MS = 800.0f;
 static float sit = 0; // 0 = ยืน, 1 = นั่งสุด
 
 static void SetWeight(void* anim, float amount)
@@ -212,7 +217,7 @@ DECL_HOOKv(TouchEvent, int type, int id, int x, int y)
         if (type == 1) blocked = -1;
         return;
     }
-    if (wantDuck && !inVehicle && type == 2 && x >= JUMP.x1 && x <= JUMP.x2 && y >= JUMP.y1 && y <= JUMP.y2)
+    if (wantDuck && !inVehicle && type == 2 && OnJumpOrSprint(x, y))
     {
         blocked = id;
         return;
@@ -255,9 +260,14 @@ DECL_HOOKv(HudDraw)
 
     // sit ไล่ขึ้นตอนย่อ และไล่ลงตอนลุก จึงมีท่าเคลื่อนไหวทั้งสองทาง
     float before = sit;
+    // ใช้เวลาจริง ความเร็วจึงเท่ากันทุกเครื่อง
+    static long long lastMs = 0;
+    long long nowMs = NowMs();
+    float step = lastMs && nowMs - lastMs < 100 ? (nowMs - lastMs) / SIT_MS : 0.02f;
+    lastMs = nowMs;
     if (inVehicle) sit = 0;
-    else if (wantDuck) { sit += SIT_SPEED; if (sit > 1) sit = 1; }
-    else if (sit > 0) { sit -= SIT_SPEED; if (sit < 0) sit = 0; }
+    else if (wantDuck) { sit += step; if (sit > 1) sit = 1; }
+    else if (sit > 0) { sit -= step; if (sit < 0) sit = 0; }
 
     if (ped && Clump(ped))
     {
