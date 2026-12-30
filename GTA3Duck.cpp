@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <time.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 5.3, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 5.4, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -242,7 +242,7 @@ static bool wantDuck = false, wasDuck = false;
 static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 
 // ความเร็วย่อตัว: น้อยลง = ช้าลง (0.06 ≈ ครึ่งวินาทีที่ 30 เฟรม/วินาที)
-static const float SIT_SPEED = 0.06f;
+static const float SIT_SPEED = 0.03f;
 static float sit = 0; // 0 = ยืน, 1 = นั่งสุด
 
 static void SetWeight(void* anim, float amount)
@@ -284,6 +284,8 @@ static void MixWalk(void* ped)
     }
 }
 
+static const float STAND_SPEED = 2.2f; // ความเร็วลุก: น้อย = ลุกช้าและนุ่มกว่า
+
 static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
@@ -303,6 +305,7 @@ static bool KeepDuckPose(void* ped)
     SetWeight(legs, attacking ? 1.0f : 0.0f);
     if (attacking) moving = false; // ยิงอยู่: ยืนกับที่
     MixWalk(ped);
+    if (full) *Field(full, 0x24) = 0.6f; // เล่นท่านั่งช้าลง
     // 10 = ท่ายืนถืออาวุธใหญ่ ถ้าซ้อนกับท่านั่งจะทำให้ขาจมดิน จึงปิดไว้
     void* armed = GetAnim(Clump(ped), 10);
     if (armed)
@@ -505,15 +508,16 @@ DECL_HOOKv(HudDraw)
         *(unsigned int*)((char*)ped + 0x15C) &= ~0x10u;
         *(unsigned int*)((char*)ped + 0x4F0) = 0;
         void* duck = GetAnim(Clump(ped), 163);
-        if (duck) *(float*)((char*)duck + 0x1C) = -3.0f;
+        if (duck) *(float*)((char*)duck + 0x1C) = -STAND_SPEED;
         void* low = GetAnim(Clump(ped), 164);
-        if (low) *(float*)((char*)low + 0x1C) = -3.0f;
+        if (low) *(float*)((char*)low + 0x1C) = -STAND_SPEED;
         // ลบท่ายืนถืออาวุธที่ปิดไว้ เกมจะใส่กลับเองถ้าอาวุธต้องใช้
         void* armed = GetAnim(Clump(ped), 10);
-        if (armed) *(float*)((char*)armed + 0x1C) = -4.0f;
+        if (armed) *(float*)((char*)armed + 0x1C) = -STAND_SPEED;
         void* walk = GetAnim(Clump(ped), 0);
         if (walk) *Field(walk, 0x24) = 1.0f; // ลุกแล้วคืนความเร็วเดินปกติ
-        if (!inVehicle) BlendAnim(Clump(ped), 0, 3, 3.0f); // 3 = ท่ายืน
+        // ลุกขณะเดิน: ต่อเข้าท่าเดินเลย ไม่แวะท่ายืน
+        if (!inVehicle) BlendAnim(Clump(ped), 0, moving ? 0 : 3, STAND_SPEED); // 0 = เดิน, 3 = ยืน
     }
     wasDuck = wantDuck;
     if (!wantDuck) { sit = 0; moving = false; }
