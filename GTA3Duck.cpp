@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 5.0, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 5.1, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -137,6 +137,44 @@ static void* Clump(void* ped) { return *(void**)((char*)ped + 0x4C); }
 static const float SIT_MS = 350.0f;
 static float sit = 0; // 0 = ยืน, 1 = นั่งสุด
 
+// ---- ท่าเล็ง: กดปุ่มเล็งแล้วยกปืนแบบตอนยิง ----
+static void* (*GetPadAim)(int) = nullptr;
+static int   (*GetTarget)(void* pad) = nullptr;
+static void  (*SetAnimTime)(void* anim, float seconds) = nullptr;
+static const float AIM_TIME = 0.40f; // เฟรมของท่ายิงที่ใช้ค้างไว้ (วินาที)
+static bool aimPose = false;
+static int  aimAnim = 0;
+
+static void UpdateAimPose(void* ped)
+{
+    if (!GetPadAim || !GetTarget || !SetAnimTime || !ped || !Clump(ped)) return;
+    int slot = *(signed char*)((char*)ped + 0x4A0);
+    int weapon = *(int*)((char*)ped + 0x364 + slot * 24);
+    // 2 ปืนพก, 3 Uzi = ท่า 49 | 4 ลูกซอง = 51 | 5 AK, 6 M16 = 50
+    int anim = weapon == 2 || weapon == 3 ? 49 : weapon == 4 ? 51 : weapon == 5 || weapon == 6 ? 50 : 0;
+    bool firing = *(int*)((char*)ped + 0x22C) == 16;
+    bool aiming = !inVehicle && anim && GetTarget(GetPadAim(0));
+
+    if (aiming && !firing)
+    {
+        void* a = GetAnim(Clump(ped), anim);
+        if (!a) a = BlendAnim(Clump(ped), 0, anim, 8.0f);
+        if (a)
+        {
+            *(float*)((char*)a + 0x18) = 1.0f;
+            *(float*)((char*)a + 0x1C) = 0;
+            SetAnimTime(a, AIM_TIME);
+        }
+        aimAnim = anim;
+    }
+    else if (!aiming && aimPose && !firing) // เลิกเล็ง: เอาท่ายกปืนออก
+    {
+        void* a = GetAnim(Clump(ped), aimAnim);
+        if (a) *(float*)((char*)a + 0x1C) = -8.0f;
+    }
+    aimPose = aiming;
+}
+
 static void SetWeight(void* anim, float amount)
 {
     if (!anim) return;
@@ -148,7 +186,7 @@ static bool KeepDuckPose(void* ped)
 {
     if (!wantDuck || ped != FindPlayerPed() || !Clump(ped)) return false;
     // 163 = นั่งถืออาวุธ, 164 = เอวกับขา ใช้ตอนยิง
-    bool attacking = *(int*)((char*)ped + 0x22C) == 16; // 16 = กำลังยิง
+    bool attacking = *(int*)((char*)ped + 0x22C) == 16 || aimPose; // 16 = กำลังยิง, หรือกำลังเล็ง
     void* full = GetAnim(Clump(ped), 163);
     void* legs = GetAnim(Clump(ped), 164);
     if ((!full || !legs) && !attacking)
@@ -282,6 +320,7 @@ DECL_HOOKv(HudDraw)
     wasDuck = wantDuck;
 
     // sit ไล่ขึ้นตอนย่อ และไล่ลงตอนลุก จึงมีท่าเคลื่อนไหวทั้งสองทาง
+    UpdateAimPose(ped);
     float before = sit;
     // ใช้เวลาจริง ความเร็วจึงเท่ากันทุกเครื่อง
     static long long lastMs = 0;
@@ -345,6 +384,9 @@ ON_MOD_LOAD()
     cutsceneRunning = (const unsigned char*)aml->GetSym(game, "_ZN12CCutsceneMgr10ms_runningE");
     theCamera = (const unsigned char*)aml->GetSym(game, "TheCamera");
     if (!cutsceneRunning || !theCamera) return;
+    GetPadAim   = (void* (*)(int))aml->GetSym(game, "_ZN4CPad6GetPadEi");
+    GetTarget   = (int (*)(void*))aml->GetSym(game, "_ZN4CPad9GetTargetEv");
+    SetAnimTime = (void (*)(void*, float))aml->GetSym(game, "_ZN21CAnimBlendAssociation14SetCurrentTimeEf");
     uintptr_t touch   = aml->GetSym(game, "_Z14AND_TouchEventiiii");
     uintptr_t hud     = aml->GetSym(game, "_ZN4CHud4DrawEv");
     uintptr_t real    = aml->GetSym(game, "_ZN10CPlayerPed15SetRealMoveAnimEv");
