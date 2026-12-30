@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-MYMOD(net.example.gta3duck, GTA3Duck, 5.1, You)
+MYMOD(net.example.gta3duck, GTA3Duck, 5.2, You)
 
 struct Rect  { float x1, y1, x2, y2; };
 struct Color { unsigned char r, g, b, a; };
@@ -144,6 +144,8 @@ static void  (*SetAnimTime)(void* anim, float seconds) = nullptr;
 static const float AIM_TIME = 0.40f; // เฟรมของท่ายิงที่ใช้ค้างไว้ (วินาที)
 static bool aimPose = false;
 static int  aimAnim = 0;
+static float aimBlend = 0;              // 0 = ถือปืนพัก, 1 = ยกเล็ง/ยิง
+static const float AIM_MS = 180.0f;     // เวลาที่ใช้เปลี่ยนท่า
 
 static void UpdateAimPose(void* ped)
 {
@@ -161,7 +163,7 @@ static void UpdateAimPose(void* ped)
         if (!a) a = BlendAnim(Clump(ped), 0, anim, 8.0f);
         if (a)
         {
-            *(float*)((char*)a + 0x18) = 1.0f;
+            *(float*)((char*)a + 0x18) = aimBlend; // ค่อยๆ ยกปืน
             *(float*)((char*)a + 0x1C) = 0;
             SetAnimTime(a, AIM_TIME);
         }
@@ -196,8 +198,8 @@ static bool KeepDuckPose(void* ped)
         full = GetAnim(Clump(ped), 163);
         legs = GetAnim(Clump(ped), 164);
     }
-    SetWeight(full, attacking ? 0.0f : 1.0f);
-    SetWeight(legs, attacking ? 1.0f : 0.0f);
+    SetWeight(full, 1.0f - aimBlend);
+    SetWeight(legs, aimBlend);
     // 10 = ท่ายืนถืออาวุธใหญ่ ถ้าซ้อนกับท่านั่งจะทำให้ขาจมดิน จึงปิดไว้
     void* armed = GetAnim(Clump(ped), 10);
     if (armed)
@@ -322,6 +324,16 @@ DECL_HOOKv(HudDraw)
     // sit ไล่ขึ้นตอนย่อ และไล่ลงตอนลุก จึงมีท่าเคลื่อนไหวทั้งสองทาง
     UpdateAimPose(ped);
     float before = sit;
+    {
+        static long long last = 0;
+        long long now = NowMs();
+        float move = last && now - last < 100 ? (now - last) / AIM_MS : 0.1f;
+        last = now;
+        bool up = aimPose || (ped && *(int*)((char*)ped + 0x22C) == 16);
+        aimBlend += up ? move : -move;
+        if (aimBlend > 1) aimBlend = 1;
+        if (aimBlend < 0) aimBlend = 0;
+    }
     // ใช้เวลาจริง ความเร็วจึงเท่ากันทุกเครื่อง
     static long long lastMs = 0;
     long long nowMs = NowMs();
